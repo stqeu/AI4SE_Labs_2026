@@ -1,0 +1,1 @@
+I created a skill in .claude/skills/commit-message/SKILL.md (the recommended Claude Code structure: one folder per skill with a SKILL.md containing name and description frontmatter). Claude used it automatically when I asked for a commit message.

@@ -1,0 +1,7 @@
+Docker is a platform for building, shipping and running applications in containers.
+A container packages an application together with its dependencies, libraries and configuration.
+Containers share the host operating system kernel, which makes them lighter and faster to start than virtual machines.
+Images are read-only templates for containers and are usually defined in a Dockerfile.
+Each instruction in a Dockerfile creates a layer, and layers are cached to speed up rebuilds.
+Images can be stored and shared through registries such as Docker Hub.
+Docker Compose lets you define and run multi-container applications from a single YAML file.

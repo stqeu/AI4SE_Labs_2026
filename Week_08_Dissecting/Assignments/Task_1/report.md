@@ -1,0 +1,1 @@
+I use Claude Code. Its built-in system prompt can't be edited directly, so I used a custom output style, which adds instructions to the system prompt. I created .claude/output-styles/slovak.md and enabled it in .claude/settings.json ("outputStyle": "Slovak"). The screenshots show the change and that Claude now answers in Slovak and ends each reply with *.

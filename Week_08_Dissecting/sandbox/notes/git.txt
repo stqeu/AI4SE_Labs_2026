@@ -1,0 +1,7 @@
+Git is a distributed version control system created by Linus Torvalds in 2005.
+It tracks changes to files over time, so you can review history and restore earlier versions.
+Every clone of a repository contains the full project history, so most work can be done offline.
+Changes are recorded as commits, and each commit is identified by a unique SHA hash.
+Branches let developers work on features or fixes in isolation without affecting the main line.
+Work from different branches is combined through merging or rebasing.
+Remote repositories, such as those on GitHub or GitLab, are synchronized using push, pull and fetch.

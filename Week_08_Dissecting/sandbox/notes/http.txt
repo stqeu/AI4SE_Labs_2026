@@ -1,0 +1,7 @@
+HTTP (Hypertext Transfer Protocol) is the application-layer protocol that powers data exchange on the web.
+It follows a request-response model in which a client sends a request and a server returns a response.
+Common request methods include GET, POST, PUT, PATCH and DELETE, each with its own meaning.
+Responses carry a status code, such as 200 OK, 404 Not Found or 500 Internal Server Error.
+Both requests and responses contain headers that describe metadata like content type, caching and authentication.
+HTTP is stateless, so state such as user sessions is usually handled with cookies or tokens.
+HTTPS adds TLS encryption on top of HTTP to protect data in transit.

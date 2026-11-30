@@ -1,0 +1,1 @@
+Claude Code's /init creates CLAUDE.md, not AGENTS.md, so I created AGENTS.md with a prompt asking Claude to analyze the repository and describe its purpose, structure and conventions. A second prompt added a rule not to modify the original assignment files. Claude Code loads AGENTS.md automatically when there's no CLAUDE.md, as /context shows in loaded.png.

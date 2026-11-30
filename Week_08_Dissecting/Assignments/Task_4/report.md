@@ -1,0 +1,1 @@
+Claude Code has no profiles/modes dropdown (and the /agents wizard has been removed). The closest alternative is a custom subagent defined as a file in .claude/agents/, with its own system prompt, model and allowed tools (temperature can't be set). I created summarizer.md using the haiku model with read-only tools and verified that Claude can delegate to it.
