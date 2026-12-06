@@ -45,3 +45,19 @@
 | OS7. Consistency across requirements - consistent language and vocabulary, no semantically contradictive/conflicting requirements | Yes | 0.33 | |
 | OS8. Completeness - Make sure not to ignore requirements from the input documents | Yes | 0.33 | |
 | OS9. Blacklist - if an identified requirement is discarded because it is confiting, or nonsensical, it should also be recorded in separate section with explanation why it was discarded | Yes | 0.33 | |
+
+# Week 05 Designing
+- Awarded: 5b out of 5b
+- Commentary: Breakdown below
+
+## Task 1
+- Awarded: 1.5b
+- Commentary: with the first prompt, you ensured nice results; walking one-by-one through the architectures is nice; asking specific questions afterwards is a double-edged blade - on one hand, you receive answers generated in full complexity of the problem, on the other hand you risk context degradation by approaching model's context window, it may not be problem for this model-problem size, but you may experience situations with much more complex architectures or models with smaller context window, also keep in mind that context degrades earlier than it formally overflows
+
+## Task 2
+- Awarded: 1.5b
+- Commentary: cool that you reiterate the ADR based on human perception (from a first glance its difficult to tell why A won) - this detailed was lost on many ADRs I read for these labs; TLDR is a cool idea; I appreciate the subtle detail 'Status Proposed', many mindlessly marked it 'Accepted' - it needs to be accepted by the decision maker (as you hint by 'pending team review'); cool that 'context' is so detailed; great that you include detailed Rationale of the decision; options against decision drivers a cool idea
+
+## Task 3
+- Awarded: 2b
+- Commentary: great that the skill reduced time and improved some aspects; the weaker aspects can be mitigated by skill refinement or by carrying conversation; the skill's purpose is not necessarily autonomy - it may just save you from repetitively explaining things, but can still involve you in the discussion; cool that you split the skill into two - those are indeed two separate activities and one can be performed without the other; both have nice quality gates (Q&A, checklist); you are right that skill reduces involvement and therefore contributes to your deskilling - but so does any tool simplifying your life; the habit of storing completed (complex) tasks/sessions as skills and reusing them can help you create your own personal toolbox you can rely on
