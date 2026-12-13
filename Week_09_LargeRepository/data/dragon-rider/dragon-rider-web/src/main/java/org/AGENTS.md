@@ -1,0 +1,3 @@
+# dragon-rider-web/src/main/java/org
+
+Pass-through package folder. See [dragonrider/](dragonrider/AGENTS.md).
