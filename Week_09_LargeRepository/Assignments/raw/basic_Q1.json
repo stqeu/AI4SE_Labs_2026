@@ -1,0 +1,102 @@
+{
+  "duration_api_ms": 22424,
+  "stop_reason": "end_turn",
+  "session_id": "8dcc3077-1f89-4c22-96e0-adbea8d1a150",
+  "total_cost_usd": 0.2399728,
+  "usage": {
+    "input_tokens": 8,
+    "cache_creation_input_tokens": 21498,
+    "cache_read_input_tokens": 102284,
+    "output_tokens": 2375,
+    "output_tokens_details": {
+      "thinking_tokens": 358
+    },
+    "server_tool_use": {
+      "web_search_requests": 0,
+      "web_fetch_requests": 0
+    },
+    "service_tier": "standard",
+    "cache_creation": {
+      "ephemeral_1h_input_tokens": 21498,
+      "ephemeral_5m_input_tokens": 0
+    },
+    "inference_geo": "global",
+    "iterations": [
+      {
+        "input_tokens": 2,
+        "output_tokens": 1858,
+        "cache_read_input_tokens": 36449,
+        "cache_creation_input_tokens": 461,
+        "cache_creation": {
+          "ephemeral_5m_input_tokens": 0,
+          "ephemeral_1h_input_tokens": 461
+        },
+        "type": "message"
+      }
+    ],
+    "speed": "standard",
+    "fallback_credit": null
+  },
+  "modelUsage": {
+    "claude-opus-5-5": {
+      "inputTokens": 8,
+      "outputTokens": 2375,
+      "cacheReadInputTokens": 102284,
+      "cacheCreationInputTokens": 21498,
+      "webSearchRequests": 0,
+      "costUSD": 0.2399728,
+      "contextWindow": 1000000,
+      "maxOutputTokens": 128000,
+      "thinkingTokens": 358,
+      "cacheCreationEphemeral5mInputTokens": 0,
+      "cacheCreationEphemeral1hInputTokens": 21498,
+      "canonicalModel": "claude-opus-5-5",
+      "provider": "firstParty",
+      "costBasis": "list"
+    }
+  },
+  "permission_denials": [],
+  "terminal_reason": "completed",
+  "fast_mode_state": "off",
+  "fast_mode_disabled_reason": "sdk_opt_in_required",
+  "subagent_stats": {
+    "spawned": 0,
+    "requested": {
+      "background": 0,
+      "foreground": 0,
+      "unset": 0
+    },
+    "started_in_background": 0,
+    "max_depth": 0,
+    "spawned_by_subagents": 0,
+    "completed": 0,
+    "failed": 0,
+    "killed": {
+      "parent": 0,
+      "user": 0,
+      "system": 0
+    },
+    "refused": {
+      "depth_limit": 0,
+      "concurrency_limit": 0,
+      "budget": 0
+    },
+    "by_type": {}
+  },
+  "safety_stops": 0,
+  "is_error": false,
+  "num_turns": 5,
+  "subtype": "success",
+  "api_error_status": null,
+  "result": "## Answer\n\n### Cause\n\n`HeraldServlet` creates the `RuneProvider` itself, using reflection. Spring never touches that object. In `dragon-rider-web/src/main/java/org/dragonrider/web/embedded/HeraldServlet.java:115-133`:\n\n```java\nif (dragonrider == null) {\n    String className = servletConfig.getInitParameter(PROVIDER_PARAM_NAME); // \"runeprovider\"\n    Class<?> c = Class.forName(className);\n    Object o = c.newInstance();              // <-- plain \"new DragonRoost()\"\n    runeprovider = (RuneProvider) o;\n    ... runeprovider.getDragonRider().getFeatures() ...   // NPE / null here\n    dragonrider = runeprovider.getDragonRider();\n```\n\nThe servlet container builds the servlet from `web.xml`, and the servlet then calls `Class.forName(...).newInstance()`. The resulting `DragonRoost` is a second instance that Spring knows nothing about. `@Component` and `@Autowired` only work on objects that Spring creates. Spring may also create its own `DragonRoost` bean through component scanning, and that one does get the `DragonRider` injected. But the servlet never uses it, so its own copy keeps `dragonrider == null`.\n\nThat's why changing how the `DragonRider` bean is declared makes no difference: no bean definition can be injected into an object that Spring didn't create. The `RuneProvider` interface (`dragon-rider-core/.../web/RuneProvider.java`) is just a plain factory callback. Its `getDragonRider()` has to build or find the instance itself, like the `ApiConfig` implementation in core does.\n\n### Solution\n\n**Option A (simplest): have the provider fetch the bean from the Spring context instead of using `@Autowired`.**\n\nThe `web.xml` stays the same. Make sure the root context is started by `ContextLoaderListener`. Listeners start before any `load-on-startup` servlet, so the context is ready when `HeraldServlet.init()` runs.\n\n```xml\n<context-param>\n    <param-name>contextConfigLocation</param-name>\n    <param-value>classpath:applicationContext.xml</param-value>\n</context-param>\n<listener>\n    <listener-class>org.springframework.web.context.ContextLoaderListener</listener-class>\n</listener>\n```\n\n```java\nimport org.dragonrider.DragonRider;\nimport org.dragonrider.web.RuneProvider;\nimport org.springframework.web.context.ContextLoader;\nimport org.springframework.web.context.WebApplicationContext;\n\npublic class DragonRoost implements RuneProvider {   // no @Component, no @Autowired\n\n    public DragonRoost() {}                           // public no-arg ctor required by newInstance()\n\n    @Override\n    public DragonRider getDragonRider() {\n        WebApplicationContext ctx = ContextLoader.getCurrentWebApplicationContext();\n        if (ctx == null) {\n            throw new IllegalStateException(\"Spring root context not initialized – is ContextLoaderListener configured?\");\n        }\n        return ctx.getBean(DragonRider.class);        // or ctx.getBean(\"dragon-rider\", DragonRider.class)\n    }\n}\n```\n\n**Option B: skip the provider and inject the instance into the servlet.**\n\n`HeraldServlet` only uses the provider when `dragonrider == null` (line 115). If you call `setDragonRider(...)` first (line 394), it uses that instance instead. With Spring Boot or Java config:\n\n```java\n@Bean\npublic ServletRegistrationBean<HeraldServlet> dragonRiderConsole(DragonRider dragonRider) {\n    HeraldServlet servlet = new HeraldServlet();\n    servlet.setDragonRider(dragonRider);   // bypasses the reflective RuneProvider path\n    ServletRegistrationBean<HeraldServlet> reg =\n            new ServletRegistrationBean<>(servlet, \"/dragon-rider-console\");\n    reg.setLoadOnStartup(1);\n    return reg;\n}\n```\n\nRemove the `web.xml` servlet entry if you register the servlet this way.\n\n**Option C: no Spring at all.** Have `getDragonRider()` build and cache the `DragonRider` in a static field, the way `ApiConfig` does.\n\n### Side note\nIf `init()` fails while loading the provider, the error messages print `runeprovider`, which is still `null` at that point, instead of `className` (lines 123-127). They don't tell you which class failed to load. Also, a provider that returns `null` crashes with a bare NullPointerException at line 121 instead of a clear error.",
+  "ttft_ms": 1557,
+  "type": "result",
+  "duration_ms": 22707,
+  "uuid": "88eadef0-007d-4c42-af93-848bb2fea0cc",
+  "ttft_stream_ms": 1059,
+  "time_to_request_ms": 141,
+  "first_content_frame_ms": 1059,
+  "queued_turn_count": 0,
+  "result_index": 0,
+  "credential_expires_at": "2027-01-10T20:41:44.226Z"
+}

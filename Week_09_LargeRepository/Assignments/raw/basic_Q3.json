@@ -1,0 +1,102 @@
+{
+  "duration_api_ms": 112662,
+  "stop_reason": "end_turn",
+  "session_id": "8dcc3077-1f89-4c22-96e0-adbea8d1a150",
+  "total_cost_usd": 1.1275937999999999,
+  "usage": {
+    "input_tokens": 12,
+    "cache_creation_input_tokens": 38901,
+    "cache_read_input_tokens": 439118,
+    "output_tokens": 4267,
+    "output_tokens_details": {
+      "thinking_tokens": 1043
+    },
+    "server_tool_use": {
+      "web_search_requests": 0,
+      "web_fetch_requests": 0
+    },
+    "service_tier": "standard",
+    "cache_creation": {
+      "ephemeral_1h_input_tokens": 38901,
+      "ephemeral_5m_input_tokens": 0
+    },
+    "inference_geo": "global",
+    "iterations": [
+      {
+        "input_tokens": 2,
+        "output_tokens": 2713,
+        "cache_read_input_tokens": 85662,
+        "cache_creation_input_tokens": 15777,
+        "cache_creation": {
+          "ephemeral_5m_input_tokens": 0,
+          "ephemeral_1h_input_tokens": 15777
+        },
+        "type": "message"
+      }
+    ],
+    "speed": "standard",
+    "fallback_credit": null
+  },
+  "modelUsage": {
+    "claude-opus-5-5": {
+      "inputTokens": 38,
+      "outputTokens": 11853,
+      "thinkingTokens": 2004,
+      "cacheReadInputTokens": 1010829,
+      "cacheCreationInputTokens": 86027,
+      "cacheCreationEphemeral5mInputTokens": 0,
+      "cacheCreationEphemeral1hInputTokens": 86027,
+      "webSearchRequests": 0,
+      "costUSD": 1.1275937999999999,
+      "contextWindow": 1000000,
+      "maxOutputTokens": 128000,
+      "canonicalModel": "claude-opus-5-5",
+      "provider": "firstParty",
+      "costBasis": "list"
+    }
+  },
+  "permission_denials": [],
+  "terminal_reason": "completed",
+  "fast_mode_state": "off",
+  "fast_mode_disabled_reason": "sdk_opt_in_required",
+  "subagent_stats": {
+    "spawned": 0,
+    "requested": {
+      "background": 0,
+      "foreground": 0,
+      "unset": 0
+    },
+    "started_in_background": 0,
+    "max_depth": 0,
+    "spawned_by_subagents": 0,
+    "completed": 0,
+    "failed": 0,
+    "killed": {
+      "parent": 0,
+      "user": 0,
+      "system": 0
+    },
+    "refused": {
+      "depth_limit": 0,
+      "concurrency_limit": 0,
+      "budget": 0
+    },
+    "by_type": {}
+  },
+  "safety_stops": 0,
+  "is_error": false,
+  "num_turns": 9,
+  "subtype": "success",
+  "api_error_status": null,
+  "result": "## Cause\n\nThe console page and its stylesheet come from inside the `dragon-rider-web` JAR. Your project has no copy of them, and the library offers no setting or hook for adding your own CSS.\n\n- `HeraldServlet.pageCore()` calls `ConsoleRenderer.renderResources(req, res)` (`HeraldServlet.java:164`). If a request has `?rsc=css`, it sends back the CSS and stops (`ConsoleRenderer.java:262-277`).\n- The CSS is read from the **root of the classpath** with `ClassLoader.getResourceAsStream(...)` and then kept in a static field (`ConsoleRenderer.java:586-591` and `612-631`). The file name is the constant `RESOURCE_CSS_FILE` (`ConsoleConstants.java:54`).\n- The HTML template is read the same way (`TEMPLATE_FILE`, `ConsoleRenderer.java:310-314`). It links to that CSS with `<link href=\"{SERVLET_CONTEXT}?rsc=css\">` (`dragon-rider-template.html:6`).\n- The tables are Bootstrap tables (`class=\"table table-striped table-bordered\"`). The column widths are set **inline** on each header, for example `<th style=\"width:32%\">Strategy</th>` (`dragon-rider-template.html:69-79`). The page container is `width:95%` (line 51). Long feature names, permissions or strategy expressions have no place to wrap, so the table gets wider than the page and is cut off.\n\n**Viewing it in IntelliJ:** go to *Project → External Libraries → Maven: …dragon-rider-web-x.y.jar*. The CSS and the `*-template.html` file are at the JAR root. You can also press Ctrl+Shift+N (*Go to File*) and tick *Include non-project items*. These files are read-only, and changes to them wouldn't survive a rebuild anyway. You have to override them from your own project.\n\n## Solution 1 (recommended): subclass the servlet and add your CSS rules\n\n`renderResources` writes the CSS with `println` and doesn't close the writer. So a subclass can let the original CSS go out first and then add its own rules after it. Rules that come later win.\n\n```java\npackage com.mycompany.web;\n\nimport java.io.IOException;\nimport javax.servlet.ServletException;\nimport javax.servlet.http.HttpServletRequest;\nimport javax.servlet.http.HttpServletResponse;\nimport org.dragonrider.web.embedded.HeraldServlet;\n\npublic class StyledHeraldServlet extends HeraldServlet {\n\n    private static final long serialVersionUID = 1L;\n\n    private static final String EXTRA_CSS =\n          \"/* custom overrides */\\n\"\n        + \".container { width: auto !important; max-width: 100%; }\\n\"\n        + \".widget-content { overflow-x: auto; }\\n\"            /* scroll instead of cut off */\n        + \".table { table-layout: fixed; width: 100%; }\\n\"\n        + \".table td, .table th { word-wrap: break-word; overflow-wrap: anywhere; white-space: normal; }\\n\"\n        /* inline widths in the template need !important, e.g. widen 'Strategy': */\n        + \".table th:nth-child(4) { width: 25% !important; }\\n\";\n\n    @Override\n    public void doGet(HttpServletRequest req, HttpServletResponse res)\n            throws ServletException, IOException {\n        super.doGet(req, res);\n        if (\"css\".equalsIgnoreCase(req.getParameter(\"rsc\"))) {   // ConsoleConstants.RESOURCE / RESOURCE_CSS_PARAM\n            res.getWriter().println(EXTRA_CSS);\n        }\n    }\n}\n```\n\nThen point `web.xml` at the new class. Keep the `runeprovider` init-param as it is:\n\n```xml\n<servlet-class>com.mycompany.web.StyledHeraldServlet</servlet-class>\n```\n\nYou don't copy any of the library's files, so this keeps working when you upgrade dragon-rider.\n\n## Solution 2: replace the files on the classpath\n\nThe library loads its files by name from the classpath root. If you put a file with the same name in your own `src/main/resources/`, it usually gets loaded instead. In a WAR, `WEB-INF/classes` is searched before the JARs in `WEB-INF/lib`.\n\n1. Copy the CSS out of the JAR into `src/main/resources/`. Use the exact name your version asks for in `ConsoleConstants.RESOURCE_CSS_FILE`. Check it in the JAR, because the constant (`dragonrider-embedded.css`) and the file in this repo (`dragon-rider-embedded.css`) are spelled differently.\n2. Add your rules at the end, for example the same rules as in Solution 1.\n3. To change the inline `style=\"width:…\"` values on the `<th>` elements directly, copy the HTML template (`TEMPLATE_FILE`) the same way and edit it.\n\nThe drawbacks: your copy **replaces** the whole file, so you have to keep it in sync on every upgrade. It also depends on the order in which your container searches the classpath. Some setups, such as fat JARs or containers configured to search parent loaders first, may still pick the library's copy.\n\n## Notes\n\n- Both the CSS and the template are cached in static fields (`cssContent`, `htmlTemplate`), so restart the application after changing them. In the browser, force a reload with Ctrl+F5 to skip the cached `?rsc=css` response.\n- The CSS rules above only change the table on the console's main page (`dragon-rider-template.html`). The audit and monitoring page (`dragon-rider-monitoring.html`) uses the same CSS URL, so Solution 1 applies there as well.",
+  "ttft_ms": 1343,
+  "type": "result",
+  "duration_ms": 41511,
+  "uuid": "9f80f9f5-adf7-4d27-8555-4e40ed99da51",
+  "ttft_stream_ms": 1060,
+  "time_to_request_ms": 153,
+  "first_content_frame_ms": 1061,
+  "queued_turn_count": 0,
+  "result_index": 0,
+  "credential_expires_at": "2027-01-10T20:41:44.226Z"
+}

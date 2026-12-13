@@ -1,0 +1,102 @@
+{
+  "duration_api_ms": 234531,
+  "stop_reason": "end_turn",
+  "session_id": "8dcc3077-1f89-4c22-96e0-adbea8d1a150",
+  "total_cost_usd": 1.9699539999999998,
+  "usage": {
+    "input_tokens": 10,
+    "cache_creation_input_tokens": 10021,
+    "cache_read_input_tokens": 647763,
+    "output_tokens": 6676,
+    "output_tokens_details": {
+      "thinking_tokens": 2104
+    },
+    "server_tool_use": {
+      "web_search_requests": 0,
+      "web_fetch_requests": 0
+    },
+    "service_tier": "standard",
+    "cache_creation": {
+      "ephemeral_1h_input_tokens": 10021,
+      "ephemeral_5m_input_tokens": 0
+    },
+    "inference_geo": "global",
+    "iterations": [
+      {
+        "input_tokens": 2,
+        "output_tokens": 4386,
+        "cache_read_input_tokens": 133545,
+        "cache_creation_input_tokens": 201,
+        "cache_creation": {
+          "ephemeral_5m_input_tokens": 0,
+          "ephemeral_1h_input_tokens": 201
+        },
+        "type": "message"
+      }
+    ],
+    "speed": "standard",
+    "fallback_credit": null
+  },
+  "modelUsage": {
+    "claude-opus-5-5": {
+      "inputTokens": 64,
+      "outputTokens": 25634,
+      "thinkingTokens": 6033,
+      "cacheReadInputTokens": 2551730,
+      "cacheCreationInputTokens": 118334,
+      "cacheCreationEphemeral5mInputTokens": 0,
+      "cacheCreationEphemeral1hInputTokens": 118334,
+      "webSearchRequests": 0,
+      "costUSD": 1.9699539999999998,
+      "contextWindow": 1000000,
+      "maxOutputTokens": 128000,
+      "canonicalModel": "claude-opus-5-5",
+      "provider": "firstParty",
+      "costBasis": "list"
+    }
+  },
+  "permission_denials": [],
+  "terminal_reason": "completed",
+  "fast_mode_state": "off",
+  "fast_mode_disabled_reason": "sdk_opt_in_required",
+  "subagent_stats": {
+    "spawned": 0,
+    "requested": {
+      "background": 0,
+      "foreground": 0,
+      "unset": 0
+    },
+    "started_in_background": 0,
+    "max_depth": 0,
+    "spawned_by_subagents": 0,
+    "completed": 0,
+    "failed": 0,
+    "killed": {
+      "parent": 0,
+      "user": 0,
+      "system": 0
+    },
+    "refused": {
+      "depth_limit": 0,
+      "concurrency_limit": 0,
+      "budget": 0
+    },
+    "by_type": {}
+  },
+  "safety_stops": 0,
+  "is_error": false,
+  "num_turns": 10,
+  "subtype": "success",
+  "api_error_status": null,
+  "result": "I went through my Q2 answer against the source. The table-prefix approach (Solution A) is correct for this code. The custom strategy (Solution B) had a real bug: it got the application name from a JVM system property. If App1 and App2 are deployed as two WARs in the **same** Tomcat or JBoss, they share one JVM, so both see the same name and the feature has the same state in both. The fallback to `ToggleContext` doesn't help either: it is thread-local, and a plain `check(\"TestFeature\")` call has no context set. Here is the corrected answer.\n\n## Cause\n\n`TreasuryLedger` identifies a feature only by its UID. Every query comes from `JdbcQueryBuilder`, and the tables are always `tablePrefix + name + tableSuffix`, which is `DRAGONRIDER_FEATURES` by default (`JdbcQueryBuilder.java:55, 103-105`). `enable` and `disable` run `UPDATE … WHERE FEAT_UID=?` (`TreasuryLedger.java:86-101`). There is no column for the application. So when every app in DEV uses the same DataSource, they all read and write the same `TestFeature` row.\n\n## Fix 1: a table prefix per application (configuration only, no custom code)\n\n`TreasuryLedger`, `CustodyLedger` and `AuditLedger` all have `setQueryBuilder(...)`. `JdbcQueryBuilder` takes a prefix and a suffix in its constructor (`JdbcQueryBuilder.java:77`). Give each app its own prefix:\n\n```java\n@Configuration\npublic class DragonRiderConfig {\n\n    @Value(\"${app.name}\")            // App1 / App2, set per application\n    private String appName;\n\n    @Bean\n    public DragonRider dragonRider(DataSource dataSource) {\n        JdbcQueryBuilder qb = new JdbcQueryBuilder(appName.toUpperCase() + \"_DRAGONRIDER_\", \"\");\n\n        TreasuryLedger features = new TreasuryLedger(dataSource);\n        features.setQueryBuilder(qb);\n\n        CustodyLedger properties = new CustodyLedger();\n        properties.setDataSource(dataSource);\n        properties.setQueryBuilder(qb);\n\n        AuditLedger audit = new AuditLedger(dataSource);\n        audit.setQueryBuilder(qb);\n\n        DragonRider dr = new DragonRider();\n        dr.setRelicVault(features);\n        dr.setPropertiesStore(properties);\n        dr.setEventRepository(audit);\n        dr.createSchema();   // creates APP1_DRAGONRIDER_FEATURES etc. if missing\n        return dr;\n    }\n}\n```\n\nWith this in place:\n- App1 uses `APP1_DRAGONRIDER_FEATURES`, `APP1_DRAGONRIDER_ROLES` and so on. App2 uses `APP2_DRAGONRIDER_*`.\n- `TestFeature` exists once in each set of tables, so you can turn it on for App1 and off for App2.\n- Each app's embedded console only shows that app's features. To manage both from one place, set up one console servlet per app.\n\nIf you already have features in `DRAGONRIDER_FEATURES`, copy them over once:\n`INSERT INTO APP1_DRAGONRIDER_FEATURES SELECT * FROM DRAGONRIDER_FEATURES;`\nDo the same for `_ROLES` and `_CUSTOMPROPERTIES`, and repeat for each app.\n\n## Fix 2: one shared feature row with a per-app strategy (corrected)\n\nUse this one if the apps must keep sharing the same `DRAGONRIDER_*` tables and you want one place to manage `TestFeature`.\n\n`DragonRider.check()` first looks at the `ENABLE` flag and then calls the feature's strategy (`DragonRider.java:185-186`). `TreasuryLedger` saves the strategy's class name and its parameters in the `STRATEGY` and `EXPRESSION` columns (`TreasuryLedger.java:164-171`). When it reads the feature back, `FeatureRowMapper` creates the strategy with `MappingUtil.instanceToggleDoctrine` and calls `init(uid, params)` (`FeatureRowMapper.java:51-55`, `MappingUtil.java:181-186`). Parameters are separated by `&` (`MappingUtil.java:53`), so a comma-separated list is safe as a single value.\n\nThe application name now comes from a static field that each app sets at startup. Each WAR has its own classloader, so each app keeps its own copy of the value, even when both run in the same JVM.\n\n```java\npackage com.mycompany.toggle;\n\nimport java.util.HashSet;\nimport java.util.Map;\nimport java.util.Set;\nimport org.dragonrider.core.RelicVault;\nimport org.dragonrider.core.ToggleContext;\nimport org.dragonrider.strategy.RevolvingDoctrine;\n\npublic class ApplicationFilterStrategy extends RevolvingDoctrine {\n\n    private static final long serialVersionUID = 1L;\n    public static final String PARAM_APPS = \"grantedApplications\";\n\n    /** Set once per application at startup. One value per webapp classloader. */\n    private static volatile String currentApplication;\n\n    public static void setCurrentApplication(String appName) {\n        currentApplication = appName;\n    }\n\n    private final Set<String> grantedApps = new HashSet<String>();\n\n    public ApplicationFilterStrategy() { }               // required by MappingUtil\n\n    public ApplicationFilterStrategy(String apps) {      // e.g. \"App1\" or \"App1,App3\"\n        getInitParams().put(PARAM_APPS, apps);\n        parse(apps);\n    }\n\n    @Override\n    public void init(String featureName, Map<String, String> params) {\n        super.init(featureName, params);\n        if (params != null && params.containsKey(PARAM_APPS)) {\n            parse(params.get(PARAM_APPS));\n        }\n    }\n\n    private void parse(String apps) {\n        grantedApps.clear();\n        for (String a : apps.split(\",\")) {\n            if (!a.trim().isEmpty()) grantedApps.add(a.trim());\n        }\n    }\n\n    @Override\n    public boolean evaluate(String featureName, RelicVault store, ToggleContext ctx) {\n        if (currentApplication == null) {\n            throw new IllegalStateException(\n                \"ApplicationFilterStrategy.setCurrentApplication(..) was not called at startup\");\n        }\n        return grantedApps.contains(currentApplication);\n    }\n}\n```\n\n**Each app**, in its DragonRider configuration:\n\n```java\n@Bean\npublic DragonRider dragonRider(DataSource dataSource, @Value(\"${app.name}\") String appName) {\n    ApplicationFilterStrategy.setCurrentApplication(appName);   // \"App1\" in App1, \"App2\" in App2\n    DragonRider dr = new DragonRider();\n    dr.setRelicVault(new TreasuryLedger(dataSource));\n    return dr;\n}\n```\n\n**Creating the feature once**, ON for App1 and OFF for App2:\n\n```java\nFeature f = new Feature(\"TestFeature\", true);                 // global flag ON\nf.setToggleDoctrine(new ApplicationFilterStrategy(\"App1\"));\ndragonRider.createFeature(f);\n```\n\nThe database row then holds `STRATEGY=com.mycompany.toggle.ApplicationFilterStrategy` and `EXPRESSION=grantedApplications=App1`. To turn the feature on for App2, change `EXPRESSION` to `grantedApplications=App1,App2`, either in the console or in SQL. Setting `ENABLE=0` still turns it off for every app.\n\nThere are two requirements:\n- `ApplicationFilterStrategy` must be on the classpath of every app and of the console, because the store loads it by class name.\n- Put it in each WAR's `WEB-INF/lib` next to `dragon-rider-core`, not in a shared server lib folder. A shared copy would also share the static field across apps.\n\n## Which one to use\n\n- **Fix 1** needs no custom code. Each app has its own feature tables, so the apps can't affect each other.\n- **Fix 2** keeps a single shared row per feature with a per-app list. Use it only if you need to manage the features centrally.",
+  "ttft_ms": 5847,
+  "type": "result",
+  "duration_ms": 57911,
+  "uuid": "e467aee1-3f55-4977-8802-a5166b2f63f3",
+  "ttft_stream_ms": 1217,
+  "time_to_request_ms": 138,
+  "first_content_frame_ms": 1217,
+  "queued_turn_count": 0,
+  "result_index": 0,
+  "credential_expires_at": "2027-01-10T20:41:44.226Z"
+}

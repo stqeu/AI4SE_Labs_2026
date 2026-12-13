@@ -1,0 +1,102 @@
+{
+  "duration_api_ms": 147333,
+  "stop_reason": "end_turn",
+  "session_id": "8dcc3077-1f89-4c22-96e0-adbea8d1a150",
+  "total_cost_usd": 1.4691337999999998,
+  "usage": {
+    "input_tokens": 12,
+    "cache_creation_input_tokens": 16798,
+    "cache_read_input_tokens": 654440,
+    "output_tokens": 3811,
+    "output_tokens_details": {
+      "thinking_tokens": 583
+    },
+    "server_tool_use": {
+      "web_search_requests": 0,
+      "web_fetch_requests": 0
+    },
+    "service_tier": "standard",
+    "cache_creation": {
+      "ephemeral_1h_input_tokens": 16798,
+      "ephemeral_5m_input_tokens": 0
+    },
+    "inference_geo": "global",
+    "iterations": [
+      {
+        "input_tokens": 2,
+        "output_tokens": 1774,
+        "cache_read_input_tokens": 117357,
+        "cache_creation_input_tokens": 880,
+        "cache_creation": {
+          "ephemeral_5m_input_tokens": 0,
+          "ephemeral_1h_input_tokens": 880
+        },
+        "type": "message"
+      }
+    ],
+    "speed": "standard",
+    "fallback_credit": null
+  },
+  "modelUsage": {
+    "claude-opus-5-5": {
+      "inputTokens": 50,
+      "outputTokens": 15664,
+      "thinkingTokens": 2587,
+      "cacheReadInputTokens": 1665269,
+      "cacheCreationInputTokens": 102825,
+      "cacheCreationEphemeral5mInputTokens": 0,
+      "cacheCreationEphemeral1hInputTokens": 102825,
+      "webSearchRequests": 0,
+      "costUSD": 1.4691337999999998,
+      "contextWindow": 1000000,
+      "maxOutputTokens": 128000,
+      "canonicalModel": "claude-opus-5-5",
+      "provider": "firstParty",
+      "costBasis": "list"
+    }
+  },
+  "permission_denials": [],
+  "terminal_reason": "completed",
+  "fast_mode_state": "off",
+  "fast_mode_disabled_reason": "sdk_opt_in_required",
+  "subagent_stats": {
+    "spawned": 0,
+    "requested": {
+      "background": 0,
+      "foreground": 0,
+      "unset": 0
+    },
+    "started_in_background": 0,
+    "max_depth": 0,
+    "spawned_by_subagents": 0,
+    "completed": 0,
+    "failed": 0,
+    "killed": {
+      "parent": 0,
+      "user": 0,
+      "system": 0
+    },
+    "refused": {
+      "depth_limit": 0,
+      "concurrency_limit": 0,
+      "budget": 0
+    },
+    "by_type": {}
+  },
+  "safety_stops": 0,
+  "is_error": false,
+  "num_turns": 9,
+  "subtype": "success",
+  "api_error_status": null,
+  "result": "## Cause\n\nThe JDBC stores never create their tables by themselves. `autoCreate(true)` is not about the database schema.\n\n1. **`autoCreate` creates missing features, not tables.** The flag is only checked when a feature lookup fails. For example, in `DragonRider.enable()` (`DragonRider.java:297-310`), a `FeatureNotFoundException` leads to `getRelicVault().create(new Feature(featureID, true))`. That `create(...)` runs `SELECT`/`INSERT` statements against `DRAGONRIDER_FEATURES`. If the table doesn't exist, MySQL answers *\"Table '…DRAGONRIDER_FEATURES' doesn't exist\"*, and Spring wraps that in the **`BadSqlGrammarException`** you're seeing.\n\n2. **Tables are only created when someone calls `createSchema()`.**\n   - `DragonRider.createSchema()` (`DragonRider.java:774-784`) calls `createSchema()` on the feature store, the property store and the event repository.\n   - The willow-ledger stores run `CREATE TABLE` only inside that method (`TreasuryLedger.java:403-415`, `CustodyLedger.java:214`, `AuditLedger.java:89-94`). The table definitions are in `JdbcQueryBuilder.sqlCreateTable*()`.\n   - Nothing in the library calls `createSchema()` when the application starts. The only caller is the web console's **\"Create schema\"** action (`HomeController.java:100-102`), and that only runs when someone clicks it.\n\n   Your bean sets up the stores but never calls `createSchema()`, so the tables never get created.\n\n## Solution\n\nCall `createSchema()` once, when the bean is created. It's safe to call on every start, because each store checks `JdbcUtils.isTableExist(...)` before running `CREATE TABLE`.\n\n```kotlin\n@Configuration\n@ConditionalOnClass(DragonRider::class)\nclass DragonCharter(\n    @Value(\"\\${spring.dragon-rider.datasource.url}\") private val url: String,\n    @Value(\"\\${spring.datasource.username}\") private val user: String,\n    @Value(\"\\${spring.datasource.password}\") private val password: String,\n) {\n\n    @Bean\n    fun dragonRiderDataSource(): DataSource = MysqlDataSource().apply {\n        setURL(url)\n        this.user = this@DragonCharter.user\n        setPassword(this@DragonCharter.password)\n    }\n\n    @Bean\n    fun dragonRider(dragonRiderDataSource: DataSource): DragonRider {\n        val dragonrider = DragonRider().apply {\n            relicVault      = TreasuryLedger(dragonRiderDataSource)\n            propertiesStore = CustodyLedger(dragonRiderDataSource)\n            eventRepository = AuditLedger(dragonRiderDataSource)\n            audit(true)\n            autoCreate(true)      // creates missing *features*\n        }\n        dragonrider.createSchema() // creates DRAGONRIDER_FEATURES, _ROLES, _CUSTOMPROPERTIES, _PROPERTIES, _AUDIT if missing\n        return dragonrider\n    }\n}\n```\n\n## A second MySQL-specific problem to check\n\nIf you still get the same exception after calling `createSchema()`, the check for whether a table exists is probably finding a table in the wrong database.\n\n- `JdbcUtils.isTableExist` (`JdbcUtils.java:66-77`) calls `DatabaseMetaData.getTables(null, schemaPattern, tableName, …)`, and the catalog argument is **`null`**. `AuditLedger` passes no schema at all (`AuditLedger.java:91`).\n- With MySQL Connector/J 8.x, a `null` catalog means \"search every database on the server\", because `nullCatalogMeansCurrent` is `false` by default.\n- So if any other database on the same server already has a `DRAGONRIDER_FEATURES` table (another app, or a test database), the check returns `true`. DragonRider then skips `CREATE TABLE`, and the queries against *your* database fail with the same `BadSqlGrammarException`.\n\nTo fix it, limit the metadata lookup to the database named in your URL:\n\n```properties\nspring.dragon-rider.datasource.url=jdbc:mysql://host:3306/mydb?nullCatalogMeansCurrent=true\n```\n\n## Other options\n\n- **Create the tables yourself.** Run the DDL from `JdbcQueryBuilder.sqlCreateTableFeatures()`, `sqlCreateTableRoles()`, `sqlCreateTableCustomProperties()`, `sqlCreateTableProperties()` and `sqlCreateTableAudit()` through Flyway or Liquibase, or with `spring.sql.init` / `schema.sql`. Then you don't need `createSchema()` at runtime.\n- **Clean up the config.** `driverClass` is injected but never used, since `MysqlDataSource` doesn't need it. It's also better to make the `DataSource` a separate bean, as in the code above, so Spring manages it, instead of creating it inside the `DragonRider` factory method.",
+  "ttft_ms": 1836,
+  "type": "result",
+  "duration_ms": 34962,
+  "uuid": "5d6c61c1-7433-4b54-8d9a-0c10f0c70ec3",
+  "ttft_stream_ms": 1304,
+  "time_to_request_ms": 165,
+  "first_content_frame_ms": 1304,
+  "queued_turn_count": 0,
+  "result_index": 0,
+  "credential_expires_at": "2027-01-10T20:41:44.226Z"
+}

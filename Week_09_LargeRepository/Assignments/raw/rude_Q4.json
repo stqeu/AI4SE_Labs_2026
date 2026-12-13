@@ -1,0 +1,102 @@
+{
+  "duration_api_ms": 344226,
+  "stop_reason": "end_turn",
+  "session_id": "8dcc3077-1f89-4c22-96e0-adbea8d1a150",
+  "total_cost_usd": 2.9902702000000003,
+  "usage": {
+    "input_tokens": 8,
+    "cache_creation_input_tokens": 23169,
+    "cache_read_input_tokens": 671337,
+    "output_tokens": 5899,
+    "output_tokens_details": {
+      "thinking_tokens": 2851
+    },
+    "server_tool_use": {
+      "web_search_requests": 0,
+      "web_fetch_requests": 0
+    },
+    "service_tier": "standard",
+    "cache_creation": {
+      "ephemeral_1h_input_tokens": 23169,
+      "ephemeral_5m_input_tokens": 0
+    },
+    "inference_geo": "global",
+    "iterations": [
+      {
+        "input_tokens": 2,
+        "output_tokens": 3148,
+        "cache_read_input_tokens": 178723,
+        "cache_creation_input_tokens": 1743,
+        "cache_creation": {
+          "ephemeral_5m_input_tokens": 0,
+          "ephemeral_1h_input_tokens": 1743
+        },
+        "type": "message"
+      }
+    ],
+    "speed": "standard",
+    "fallback_credit": null
+  },
+  "modelUsage": {
+    "claude-opus-5-5": {
+      "inputTokens": 90,
+      "outputTokens": 37871,
+      "thinkingTokens": 10258,
+      "cacheReadInputTokens": 4560291,
+      "cacheCreationInputTokens": 165054,
+      "cacheCreationEphemeral5mInputTokens": 0,
+      "cacheCreationEphemeral1hInputTokens": 165054,
+      "webSearchRequests": 0,
+      "costUSD": 2.9902702000000003,
+      "contextWindow": 1000000,
+      "maxOutputTokens": 128000,
+      "canonicalModel": "claude-opus-5-5",
+      "provider": "firstParty",
+      "costBasis": "list"
+    }
+  },
+  "permission_denials": [],
+  "terminal_reason": "completed",
+  "fast_mode_state": "off",
+  "fast_mode_disabled_reason": "sdk_opt_in_required",
+  "subagent_stats": {
+    "spawned": 0,
+    "requested": {
+      "background": 0,
+      "foreground": 0,
+      "unset": 0
+    },
+    "started_in_background": 0,
+    "max_depth": 0,
+    "spawned_by_subagents": 0,
+    "completed": 0,
+    "failed": 0,
+    "killed": {
+      "parent": 0,
+      "user": 0,
+      "system": 0
+    },
+    "refused": {
+      "depth_limit": 0,
+      "concurrency_limit": 0,
+      "budget": 0
+    },
+    "by_type": {}
+  },
+  "safety_stops": 0,
+  "is_error": false,
+  "num_turns": 5,
+  "subtype": "success",
+  "api_error_status": null,
+  "result": "You're right. My Q4 answer had two problems:\n\n- Calling `dragonrider.createSchema()` doesn't reliably fix it on MySQL. Before each `CREATE TABLE`, the store checks whether the table already exists, and with your driver that check can answer \"yes\" even though the table isn't in your database. So nothing gets created, and you get the same `BadSqlGrammarException`.\n- I got a table name wrong: it's `DRAGONRIDER_CUSTOM_PROPERTIES`, not `_CUSTOMPROPERTIES` (`JdbcQueryBuilder.java:144`).\n\n## Cause\n\n**1. Nothing creates the tables at startup.**\n- `autoCreate(true)` creates missing *features*, not tables (`DragonRider.java:297-310`).\n- The `CREATE TABLE` statements only run inside `createSchema()` (`TreasuryLedger.java:403-415`, `CustodyLedger.java:214-219`, `AuditLedger.java:89-94`).\n- Nothing in the library calls `createSchema()` at startup. Only the web console's \"create schema\" button does (`HomeController.java:100-102`).\n- So the first query hits a table that doesn't exist. MySQL returns error 1146, *\"Table '…DRAGONRIDER_FEATURES' doesn't exist\"*, and Spring turns that into a `BadSqlGrammarException`.\n\n**2. Even `createSchema()` can skip creating the tables on MySQL.**\n- Each store first asks the JDBC driver whether the table exists, and passes **`null` as the database name**:\n  - `CustodyLedger.isTableExist`: `dbmd.getTables(null, null, tableName, …)` (`CustodyLedger.java:226`)\n  - `JdbcUtils.isTableExist`: `dbmd.getTables(null, schemaPattern, …)`, and `schemaPattern` is `null` by default (`JdbcUtils.java:76`)\n  - `AuditLedger` calls it with no schema at all (`AuditLedger.java:91`)\n- With `mysql-connector-java` 8.x, a `null` database name means **search every database on the server**. That's because the driver setting `nullCatalogMeansCurrent` is `false` by default.\n- You mention the server has other databases and tables. If any of them already contains a `DRAGONRIDER_*` table (from an earlier attempt, another app, or a test database), the check returns `true`. DragonRider then skips `CREATE TABLE`, and your own database stays empty.\n\n## Fix\n\nCreate the tables yourself at startup. Use DragonRider's own DDL and add `IF NOT EXISTS`, so you don't depend on the existence check. Order matters: `ROLES` and `CUSTOM_PROPERTIES` reference `FEATURES`, so `FEATURES` must come first.\n\n```kotlin\nimport com.mysql.cj.jdbc.MysqlDataSource\nimport org.dragonrider.DragonRider\nimport org.dragonrider.store.JdbcQueryBuilder\nimport org.dragonrider.willowledger.store.AuditLedger\nimport org.dragonrider.willowledger.store.CustodyLedger\nimport org.dragonrider.willowledger.store.TreasuryLedger\nimport org.springframework.beans.factory.annotation.Value\nimport org.springframework.boot.autoconfigure.condition.ConditionalOnClass\nimport org.springframework.context.annotation.Bean\nimport org.springframework.context.annotation.Configuration\nimport org.springframework.jdbc.core.JdbcTemplate\nimport javax.sql.DataSource\n\n@Configuration\n@ConditionalOnClass(DragonRider::class)\nclass DragonCharter {\n\n    @Value(\"\\${spring.dragon-rider.datasource.url}\")\n    private lateinit var url: String\n\n    @Value(\"\\${spring.datasource.username}\")\n    private lateinit var user: String\n\n    @Value(\"\\${spring.datasource.password}\")\n    private lateinit var password: String\n\n    @Bean\n    fun dragonRiderDataSource(): DataSource = MysqlDataSource().also {\n        it.setURL(url)          // must contain the database name: jdbc:mysql://host:3306/mydb\n        it.user = user\n        it.setPassword(password)\n    }\n\n    @Bean\n    fun dragonRider(dragonRiderDataSource: DataSource): DragonRider {\n        createDragonRiderTables(dragonRiderDataSource)\n\n        return DragonRider().apply {\n            relicVault      = TreasuryLedger(dragonRiderDataSource)\n            propertiesStore = CustodyLedger(dragonRiderDataSource)\n            eventRepository = AuditLedger(dragonRiderDataSource)\n            audit(true)\n            autoCreate(true)\n        }\n    }\n\n    private fun createDragonRiderTables(ds: DataSource) {\n        val qb = JdbcQueryBuilder()          // same default prefix \"DRAGONRIDER_\" the stores use\n        val jdbc = JdbcTemplate(ds)\n        listOf(\n            qb.sqlCreateTableFeatures(),         // first: others reference it\n            qb.sqlCreateTableRoles(),\n            qb.sqlCreateTableCustomProperties(),\n            qb.sqlCreateTableProperties(),\n            qb.sqlCreateTableAudit()\n        ).forEach { ddl ->\n            jdbc.execute(ddl.replaceFirst(\"CREATE TABLE \", \"CREATE TABLE IF NOT EXISTS \"))\n        }\n    }\n}\n```\n\nThat creates these tables in the database named in your URL:\n`DRAGONRIDER_FEATURES`, `DRAGONRIDER_ROLES`, `DRAGONRIDER_CUSTOM_PROPERTIES`, `DRAGONRIDER_PROPERTIES` and `DRAGONRIDER_AUDIT`.\n\n## Two checks if it still fails\n\n1. **The URL must include a database name**, e.g. `jdbc:mysql://localhost:3306/mydb`. Without one, MySQL answers *\"No database selected\"*. You set the URL from a custom property (`spring.dragon-rider.datasource.url`) and not from the usual `spring.datasource.url`, so check that this property is actually set the way you expect.\n2. **If you want to keep using `dragonrider.createSchema()`** instead of the code above, add `?nullCatalogMeansCurrent=true` to the URL. Then the driver only searches your own database when it checks whether a table exists:\n   `jdbc:mysql://localhost:3306/mydb?nullCatalogMeansCurrent=true`\n\nIf you still get an error, send me the full message from the `BadSqlGrammarException`. It includes the SQL statement and the MySQL error number.",
+  "ttft_ms": 8665,
+  "type": "result",
+  "duration_ms": 53044,
+  "uuid": "39a71727-ac24-4181-b57b-e1e1cb7bac76",
+  "ttft_stream_ms": 1359,
+  "time_to_request_ms": 83,
+  "first_content_frame_ms": 1360,
+  "queued_turn_count": 0,
+  "result_index": 0,
+  "credential_expires_at": "2027-01-10T20:41:44.226Z"
+}

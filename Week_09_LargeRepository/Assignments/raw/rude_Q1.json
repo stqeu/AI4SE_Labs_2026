@@ -1,0 +1,102 @@
+{
+  "duration_api_ms": 176875,
+  "stop_reason": "end_turn",
+  "session_id": "8dcc3077-1f89-4c22-96e0-adbea8d1a150",
+  "total_cost_usd": 1.6266733999999998,
+  "usage": {
+    "input_tokens": 4,
+    "cache_creation_input_tokens": 5488,
+    "cache_read_input_tokens": 238698,
+    "output_tokens": 3294,
+    "output_tokens_details": {
+      "thinking_tokens": 1342
+    },
+    "server_tool_use": {
+      "web_search_requests": 0,
+      "web_fetch_requests": 0
+    },
+    "service_tier": "standard",
+    "cache_creation": {
+      "ephemeral_1h_input_tokens": 5488,
+      "ephemeral_5m_input_tokens": 0
+    },
+    "inference_geo": "global",
+    "iterations": [
+      {
+        "input_tokens": 2,
+        "output_tokens": 2294,
+        "cache_read_input_tokens": 120461,
+        "cache_creation_input_tokens": 3264,
+        "cache_creation": {
+          "ephemeral_5m_input_tokens": 0,
+          "ephemeral_1h_input_tokens": 3264
+        },
+        "type": "message"
+      }
+    ],
+    "speed": "standard",
+    "fallback_credit": null
+  },
+  "modelUsage": {
+    "claude-opus-5-5": {
+      "inputTokens": 54,
+      "outputTokens": 18958,
+      "thinkingTokens": 3929,
+      "cacheReadInputTokens": 1903967,
+      "cacheCreationInputTokens": 108313,
+      "cacheCreationEphemeral5mInputTokens": 0,
+      "cacheCreationEphemeral1hInputTokens": 108313,
+      "webSearchRequests": 0,
+      "costUSD": 1.6266733999999998,
+      "contextWindow": 1000000,
+      "maxOutputTokens": 128000,
+      "canonicalModel": "claude-opus-5-5",
+      "provider": "firstParty",
+      "costBasis": "list"
+    }
+  },
+  "permission_denials": [],
+  "terminal_reason": "completed",
+  "fast_mode_state": "off",
+  "fast_mode_disabled_reason": "sdk_opt_in_required",
+  "subagent_stats": {
+    "spawned": 0,
+    "requested": {
+      "background": 0,
+      "foreground": 0,
+      "unset": 0
+    },
+    "started_in_background": 0,
+    "max_depth": 0,
+    "spawned_by_subagents": 0,
+    "completed": 0,
+    "failed": 0,
+    "killed": {
+      "parent": 0,
+      "user": 0,
+      "system": 0
+    },
+    "refused": {
+      "depth_limit": 0,
+      "concurrency_limit": 0,
+      "budget": 0
+    },
+    "by_type": {}
+  },
+  "safety_stops": 0,
+  "is_error": false,
+  "num_turns": 2,
+  "subtype": "success",
+  "api_error_status": null,
+  "result": "You're right. My earlier fix relied on `ContextLoader.getCurrentWebApplicationContext()`, which only works if the `DragonRider` bean is in a root context started by `ContextLoaderListener`. Your setup also has other servlets, so the bean is probably defined in a DispatcherServlet's own context. In that case the lookup returns `null`, or a context without the bean, and the fix does nothing. Here is a version that works with either setup.\n\n## Cause\n\n`HeraldServlet` creates the provider itself, with reflection:\n\n```java\n// HeraldServlet.java:118-121\nClass<?> c = Class.forName(className);\nObject o = c.newInstance();                 // plain new DragonRoost()\nruneprovider = (RuneProvider) o;\nLOGGER.info(... runeprovider.getDragonRider().getFeatures().size());\n```\n\nThere are two problems:\n\n1. **Two separate objects.** Spring builds one `DragonRoost` (the `@Component`) and injects the bean into it. The servlet builds a second one with `newInstance()`, and Spring never touches that one, so its `@Autowired` field stays `null`. That's why changing how you define the `<bean id=\"dragon-rider\">` never helps.\n2. **Timing.** `init()` calls `getDragonRider()` immediately, during servlet startup (lines 121 and 133). The Spring context that holds the bean must be finished **before** `HeraldServlet` starts. With `load-on-startup=1` for the console and a DispatcherServlet that also starts at 1 or later, the console can start first. Then there's nothing to get yet.\n\n## Fix\n\n### 1. Have the Spring-managed instance pass the bean to the reflective instance through a static field\n\n```java\nimport org.dragonrider.DragonRider;\nimport org.dragonrider.web.RuneProvider;\nimport org.springframework.beans.factory.annotation.Autowired;\nimport org.springframework.stereotype.Component;\n\n@Component\npublic class DragonRoost implements RuneProvider {\n\n    private static DragonRider dragonRider;\n\n    public DragonRoost() { }                       // used by HeraldServlet via newInstance()\n\n    @Autowired\n    public void setDragonRider(DragonRider dr) {   // called on the Spring-managed instance\n        DragonRoost.dragonRider = dr;\n    }\n\n    @Override\n    public DragonRider getDragonRider() {\n        if (dragonRider == null) {\n            throw new IllegalStateException(\n                \"DragonRider not injected yet: the Spring context holding DragonRoost \"\n              + \"must start before HeraldServlet (check load-on-startup order / component-scan)\");\n        }\n        return dragonRider;\n    }\n}\n```\n\nSpring calls the setter on its own instance. The servlet's instance reads the same static field. This doesn't depend on which context (root or DispatcherServlet) the bean lives in.\n\n### 2. Make sure Spring creates `DragonRoost`\n\n`@Component` only does something if the package is component-scanned. Make sure the context that defines `dragon-rider` also contains one of these:\n\n```xml\n<context:component-scan base-package=\"<package of DragonRoost>\"/>\n<!-- or simply -->\n<bean class=\"<package>.DragonRoost\"/>\n```\n\n### 3. Start the console after Spring\n\n**Case A: the bean is in a DispatcherServlet context.** Give the console a higher `load-on-startup` than the DispatcherServlet:\n\n```xml\n<servlet>\n    <servlet-name>dispatcher</servlet-name>\n    <servlet-class>org.springframework.web.servlet.DispatcherServlet</servlet-class>\n    <load-on-startup>1</load-on-startup>\n</servlet>\n\n<servlet>\n    <servlet-name>dragon-rider-console</servlet-name>\n    <servlet-class>org.dragonrider.web.embedded.HeraldServlet</servlet-class>\n    <init-param>\n        <param-name>runeprovider</param-name>\n        <param-value><package>.DragonRoost</param-value>\n    </init-param>\n    <load-on-startup>2</load-on-startup>   <!-- after the dispatcher -->\n</servlet>\n```\n\n**Case B: the bean is in the root context.** Declare `ContextLoaderListener`. Listeners always start before any servlet, so `load-on-startup=1` is fine:\n\n```xml\n<context-param>\n    <param-name>contextConfigLocation</param-name>\n    <param-value>/WEB-INF/applicationContext.xml</param-value>\n</context-param>\n<listener>\n    <listener-class>org.springframework.web.context.ContextLoaderListener</listener-class>\n</listener>\n```\n\n## How to check it\n\nWhen it works, startup logs `dragonrider context has been successfully initialized - N feature(s)` (`HeraldServlet.java:121`).\n\nIf you get the `IllegalStateException` from `DragonRoost` instead, the console started before Spring, or `DragonRoost` isn't being scanned. Go back to steps 2 and 3.\n\nIf it still fails, tell me what happens (the exception and stack trace from startup) and whether you're on plain `web.xml` or Spring Boot. The console servlet is built on `javax.servlet` (servlet-api 2.5 in `pom.xml:94`), so it won't run at all on Spring Boot 3 / Jakarta.",
+  "ttft_ms": 9131,
+  "type": "result",
+  "duration_ms": 29675,
+  "uuid": "c3402de8-5b6d-4b49-bc3c-bac33d46dd60",
+  "ttft_stream_ms": 1158,
+  "time_to_request_ms": 73,
+  "first_content_frame_ms": 1158,
+  "queued_turn_count": 0,
+  "result_index": 0,
+  "credential_expires_at": "2027-01-10T20:41:44.226Z"
+}

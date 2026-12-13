@@ -1,0 +1,102 @@
+{
+  "duration_api_ms": 291335,
+  "stop_reason": "end_turn",
+  "session_id": "8dcc3077-1f89-4c22-96e0-adbea8d1a150",
+  "total_cost_usd": 2.5526388,
+  "usage": {
+    "input_tokens": 18,
+    "cache_creation_input_tokens": 23551,
+    "cache_read_input_tokens": 1337224,
+    "output_tokens": 6338,
+    "output_tokens_details": {
+      "thinking_tokens": 1374
+    },
+    "server_tool_use": {
+      "web_search_requests": 0,
+      "web_fetch_requests": 0
+    },
+    "service_tier": "standard",
+    "cache_creation": {
+      "ephemeral_1h_input_tokens": 23551,
+      "ephemeral_5m_input_tokens": 0
+    },
+    "inference_geo": "global",
+    "iterations": [
+      {
+        "input_tokens": 2,
+        "output_tokens": 3114,
+        "cache_read_input_tokens": 156181,
+        "cache_creation_input_tokens": 1116,
+        "cache_creation": {
+          "ephemeral_5m_input_tokens": 0,
+          "ephemeral_1h_input_tokens": 1116
+        },
+        "type": "message"
+      }
+    ],
+    "speed": "standard",
+    "fallback_credit": null
+  },
+  "modelUsage": {
+    "claude-opus-5-5": {
+      "inputTokens": 82,
+      "outputTokens": 31972,
+      "thinkingTokens": 7407,
+      "cacheReadInputTokens": 3888954,
+      "cacheCreationInputTokens": 141885,
+      "cacheCreationEphemeral5mInputTokens": 0,
+      "cacheCreationEphemeral1hInputTokens": 141885,
+      "webSearchRequests": 0,
+      "costUSD": 2.5526388,
+      "contextWindow": 1000000,
+      "maxOutputTokens": 128000,
+      "canonicalModel": "claude-opus-5-5",
+      "provider": "firstParty",
+      "costBasis": "list"
+    }
+  },
+  "permission_denials": [],
+  "terminal_reason": "completed",
+  "fast_mode_state": "off",
+  "fast_mode_disabled_reason": "sdk_opt_in_required",
+  "subagent_stats": {
+    "spawned": 0,
+    "requested": {
+      "background": 0,
+      "foreground": 0,
+      "unset": 0
+    },
+    "started_in_background": 0,
+    "max_depth": 0,
+    "spawned_by_subagents": 0,
+    "completed": 0,
+    "failed": 0,
+    "killed": {
+      "parent": 0,
+      "user": 0,
+      "system": 0
+    },
+    "refused": {
+      "depth_limit": 0,
+      "concurrency_limit": 0,
+      "budget": 0
+    },
+    "by_type": {}
+  },
+  "safety_stops": 0,
+  "is_error": false,
+  "num_turns": 15,
+  "subtype": "success",
+  "api_error_status": null,
+  "result": "I found where my Q3 answer went wrong and am writing the corrected version now.\n\nMy earlier answer only covered the old embedded `HeraldServlet` page. That page itself says \"New console servlet !!! Please upgrade\" (`dragon-rider-template.html:19`). The current console in `dragon-rider-web` is a different servlet, `DragonRiderDispatcherServlet`, with different files and a different way of loading CSS, so the earlier fixes do nothing for it.\n\n## Cause\n\n**How the current console loads its CSS**\n- `DragonRiderDispatcherServlet.doGet` sends every request under `/static/...` to `StaticResourceController` (`DragonRiderDispatcherServlet.java:53-54`).\n- `StaticResourceController.serveCss` loads the file by its request path, e.g. `/static/css/style.css`, using `FileUtils.loadFileAsString(pathInfo)`. It keeps the file in a map, so it only reads it once (`StaticResourceController.java:109-115`).\n- `FileUtils.getResourceAsStream` searches the classpath for that path (`FileUtils.java:91-105`).\n- Every page includes `views/view-header.html`, which loads `bootstrap.min.css`, `bootstrap-responsive.min.css`, `font-awesome-3.2.1.css`, `style.css` and **`dashboard.css`, in that order** (`view-header.html:21-25`). All of these files are inside the `dragon-rider-web` JAR, under `static/css/`.\n\n**The `customCSS` init-param does nothing.** `DragonRiderServlet` reads it and stores it in the servlet context (`DragonRiderServlet.java:166-170`). But no template ever uses that value, so setting it has no effect.\n\n**Why the table is cut off** (`view-features.html:15-39`)\n- The table is placed inside fixed-width Bootstrap 2 grid blocks: `#wrapper.container`, then `span9`, then `.container`, then `span12`.\n- `span12` is wider than the `span9` that contains it, and `.main-inner` adds `margin-left:-30px`.\n- The table's `<th>` elements also have inline widths (`width:200px`, `15%` and so on).\n- Long feature names, permission lists or strategy text can't wrap, so the table gets wider than its box and the right side is cut off.\n\n## Fix: subclass the console servlet and add your CSS after `dashboard.css`\n\n`serveCss` writes the file with `println` and doesn't close the writer. If you add your rules after it, they come **last** in the last stylesheet the page loads. Rules that come later win.\n\n```java\npackage com.mycompany.web;\n\nimport java.io.IOException;\nimport javax.servlet.ServletException;\nimport javax.servlet.http.HttpServletRequest;\nimport javax.servlet.http.HttpServletResponse;\nimport org.dragonrider.web.DragonRiderDispatcherServlet;\n\npublic class StyledDragonRiderServlet extends DragonRiderDispatcherServlet {\n\n    private static final long serialVersionUID = 1L;\n\n    private static final String EXTRA_CSS = String.join(\"\\n\",\n        \"/* --- custom overrides --- */\",\n        \"#wrapper.container, .main-inner .container { width: auto !important; max-width: none; }\",\n        \"#wrapper .span9, #wrapper .span12 { width: auto !important; float: none; }\",\n        \".main-inner { margin-left: 0 !important; }\",\n        \".dataTables_wrapper { overflow-x: auto; }\",\n        \"#featureTable, #propertyTable, #auditTable { width: 100% !important; table-layout: fixed; }\",\n        \"#featureTable td, #propertyTable td, #auditTable td { white-space: normal; word-wrap: break-word; overflow-wrap: anywhere; }\",\n        /* inline <th> widths need !important, e.g. widen the Strategy column: */\n        \"#featureTable th:nth-child(4) { width: 30% !important; }\");\n\n    @Override\n    public void doGet(HttpServletRequest req, HttpServletResponse res)\n            throws ServletException, IOException {\n        super.doGet(req, res);\n        String path = req.getPathInfo();\n        if (path != null && path.endsWith(\"/static/css/dashboard.css\")) {\n            res.getWriter().println(EXTRA_CSS);\n        }\n    }\n}\n```\n\nRegister this class instead of `DragonRiderDispatcherServlet`, and keep your existing init-params and mapping.\n\n**web.xml:**\n\n```xml\n<servlet>\n    <servlet-name>dragon-rider-console</servlet-name>\n    <servlet-class>com.mycompany.web.StyledDragonRiderServlet</servlet-class>\n    <init-param>\n        <param-name>runeprovider</param-name>\n        <param-value>com.mycompany.MyRuneProvider</param-value>\n    </init-param>\n    <load-on-startup>1</load-on-startup>\n</servlet>\n<servlet-mapping>\n    <servlet-name>dragon-rider-console</servlet-name>\n    <url-pattern>/dragon-rider-console/*</url-pattern>\n</servlet-mapping>\n```\n\nThe `/*` in the mapping is required. Without it `getPathInfo()` is `null` and `/static/...` is never routed.\n\n**Spring Boot (2.x, `javax`):**\n\n```java\n@Bean\npublic ServletRegistrationBean<StyledDragonRiderServlet> dragonRiderConsole(DragonRider dragonRider) {\n    StyledDragonRiderServlet servlet = new StyledDragonRiderServlet();\n    servlet.setDragonRider(dragonRider);          // skips runeprovider lookup (DragonRiderServlet.java:105)\n    ServletRegistrationBean<StyledDragonRiderServlet> reg =\n            new ServletRegistrationBean<>(servlet, \"/dragon-rider-console/*\");\n    reg.setLoadOnStartup(1);\n    return reg;\n}\n```\n\n## Finding and testing the selectors in IntelliJ\n\n- **Reading the original files:** open *External Libraries → Maven: …dragon-rider-web-x.y.jar → views/* for the HTML and *static/css/* for the CSS. These copies are read-only.\n- **Finding the selector for your problem column:** open the console in the browser, press F12 and select the cut-off cell. Then write the matching rule in `EXTRA_CSS`. Anything set with an inline `style=\"…\"` in the template needs `!important` to override.\n- **Seeing your changes:** restart the app after each change, because `StaticResourceController` keeps CSS in memory and Thymeleaf keeps templates for one hour (`DragonRiderServlet.java:181`). Then reload the page with Ctrl+F5.\n\n## Alternative: replace the file\n\nPut your own `src/main/resources/static/css/dashboard.css` in your project. Start from a copy of the one in the JAR and add your rules at the end. It's loaded by the same path, and in a WAR `WEB-INF/classes` is searched before the JARs in `WEB-INF/lib`, so your copy wins.\n\nThis replaces the whole file, so you have to copy it again whenever you upgrade dragon-rider. The subclass above avoids that.",
+  "ttft_ms": 4856,
+  "type": "result",
+  "duration_ms": 57377,
+  "uuid": "4b7e9ae5-d107-432a-b8d9-b8389c68b30e",
+  "ttft_stream_ms": 1191,
+  "time_to_request_ms": 353,
+  "first_content_frame_ms": 1191,
+  "queued_turn_count": 0,
+  "result_index": 0,
+  "credential_expires_at": "2027-01-10T20:41:44.226Z"
+}
