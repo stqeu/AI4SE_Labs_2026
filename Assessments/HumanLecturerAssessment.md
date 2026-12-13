@@ -61,3 +61,31 @@
 ## Task 3
 - Awarded: 2b
 - Commentary: great that the skill reduced time and improved some aspects; the weaker aspects can be mitigated by skill refinement or by carrying conversation; the skill's purpose is not necessarily autonomy - it may just save you from repetitively explaining things, but can still involve you in the discussion; cool that you split the skill into two - those are indeed two separate activities and one can be performed without the other; both have nice quality gates (Q&A, checklist); you are right that skill reduces involvement and therefore contributes to your deskilling - but so does any tool simplifying your life; the habit of storing completed (complex) tasks/sessions as skills and reusing them can help you create your own personal toolbox you can rely on
+
+# Week 06 Implementation
+- Awarded: b out of 5b
+- Commentary: Breakdown below
+
+## Task 1
+- Awarded: 0.5b
+- Commentary: CLI commands are the most reasonable option here, so nice
+
+## Task 2
+- Awarded: 0.75b
+- Commentary: AST parsing is exactly what we hoped to see, great; I find the rejected idea of 1 file-1 chunk interesting, cool that it was part of the consideration; your observation about the repository fitting into the context window and therefore not needing RAG in this instance is very on point - proving repository that exceeds context windows would put strain on both free plans and paid plans as well, plus debugging would be much more time-consuming; cool that you differentiate chunks based on what they are (method, class, module....); one weakness of your approach is ommiting non-python files - configuration, documentation, etc. files may be just as valid for repository-level context; also you recognize that RAG is not needed for this repository but will be for larger repositories - why don't you apply the same logic on chunk size (you state that in this repository, per-method chunking yields chunks of reasonable size) - what if in different repository methods were huge?
+
+## Task 3
+- Awarded: 1.75b
+- Commentary: great that you use an offline embedder, even moreso that you acknowledge it is not code-oriented (absolutely allright for scope of this assignment); npy for vectors plus JSON for metadata is definitely better than plain JSON; it would be cooler to see a vector database in use, but at least you explicitly acknowledge that
+
+## Task 4
+- Awarded: 0.5b
+- Commentary: cosine for vector similarity is the default, but usually also the best, so nice; chunk-type and empty method filtering are nice additions
+
+## Task 5
+- Awarded: 1b
+- Commentary: great that the setup worked for some cases; your remark about RAG not retrieving all relevant code is correct - more in the bonus section
+
+## Bonus 1
+- Awarded: 1b
+- Commentary: the idea of retrieving relevant code via deterministic dependency identification plus RAG for enforcing repository-level consistency is much better than what we did for the lab(imagine implementing all of it); the remark about overfitting to tests and idea of holding some back is a fantastic addition; also your are correct about the way harnesses retrieve context these days (hence why Marcus stated that RAG is dead), but sometimes you build your own harness (remember when you created the LangGraph agentic network) where RAG can make more sense or just be easier to implement, the extra point is that sometimes grep may struggle to match texts formulated differently (even if the expression in grep contains several alternatives), whereas vector similarity is a statistics-based model of semantics
