@@ -1,7 +1,7 @@
 {
   "scale": "0-10 per answer, compared with the reference answers in data/answers/ (screenshots)",
   "criteria": "correct cause, concrete fix matching the reference, correct names from the repository without hallucination, clarity",
-  "rater": "human (student), each answer graded manually against the reference answer",
+  "rater": "score graded manually, explanations generated to assist in grading in unclear or vague cases",
   "ratings": {
     "basic": {
       "Q1": {
