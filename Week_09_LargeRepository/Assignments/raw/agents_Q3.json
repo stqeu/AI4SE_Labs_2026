@@ -1,0 +1,102 @@
+{
+  "duration_api_ms": 144315,
+  "stop_reason": "end_turn",
+  "session_id": "aa847571-9d08-4f3b-8c2f-73a848027be6",
+  "total_cost_usd": 1.3674758000000002,
+  "usage": {
+    "input_tokens": 18,
+    "cache_creation_input_tokens": 29652,
+    "cache_read_input_tokens": 939593,
+    "output_tokens": 6514,
+    "output_tokens_details": {
+      "thinking_tokens": 1635
+    },
+    "server_tool_use": {
+      "web_search_requests": 0,
+      "web_fetch_requests": 0
+    },
+    "service_tier": "standard",
+    "cache_creation": {
+      "ephemeral_1h_input_tokens": 29652,
+      "ephemeral_5m_input_tokens": 0
+    },
+    "inference_geo": "global",
+    "iterations": [
+      {
+        "input_tokens": 2,
+        "output_tokens": 2216,
+        "cache_read_input_tokens": 105263,
+        "cache_creation_input_tokens": 1632,
+        "cache_creation": {
+          "ephemeral_5m_input_tokens": 0,
+          "ephemeral_1h_input_tokens": 1632
+        },
+        "type": "message"
+      }
+    ],
+    "speed": "standard",
+    "fallback_credit": null
+  },
+  "modelUsage": {
+    "claude-opus-5-5": {
+      "inputTokens": 44,
+      "outputTokens": 15314,
+      "thinkingTokens": 3088,
+      "cacheReadInputTokens": 1695619,
+      "cacheCreationInputTokens": 90237,
+      "cacheCreationEphemeral5mInputTokens": 0,
+      "cacheCreationEphemeral1hInputTokens": 90237,
+      "webSearchRequests": 0,
+      "costUSD": 1.3674758000000002,
+      "contextWindow": 1000000,
+      "maxOutputTokens": 128000,
+      "canonicalModel": "claude-opus-5-5",
+      "provider": "firstParty",
+      "costBasis": "list"
+    }
+  },
+  "permission_denials": [],
+  "terminal_reason": "completed",
+  "fast_mode_state": "off",
+  "fast_mode_disabled_reason": "sdk_opt_in_required",
+  "subagent_stats": {
+    "spawned": 0,
+    "requested": {
+      "background": 0,
+      "foreground": 0,
+      "unset": 0
+    },
+    "started_in_background": 0,
+    "max_depth": 0,
+    "spawned_by_subagents": 0,
+    "completed": 0,
+    "failed": 0,
+    "killed": {
+      "parent": 0,
+      "user": 0,
+      "system": 0
+    },
+    "refused": {
+      "depth_limit": 0,
+      "concurrency_limit": 0,
+      "budget": 0
+    },
+    "by_type": {}
+  },
+  "safety_stops": 0,
+  "is_error": false,
+  "num_turns": 16,
+  "subtype": "success",
+  "api_error_status": null,
+  "result": "You can't add CSS to the DragonRider console through configuration. The pages and stylesheets come straight out of the `dragon-rider-web` jar, and the one hook meant for custom CSS doesn't work. You have two practical fixes: put your own copy of the stylesheet on your classpath so it replaces the jar's copy, or subclass the console servlet and add your rules to the CSS it sends.\n\n## Cause\n\n**There is a `customCSS` init-param, but it does nothing.** `DragonRiderServlet` reads it and stores it in the servlet context (`DragonRiderServlet.java:166-170`, `WebConstants.java:341/347`). No template or controller ever reads that attribute back, so setting it changes nothing.\n\n**Every stylesheet is read from the classpath, inside the jar:**\n\n| Console | Where the table comes from | Where its CSS comes from |\n|---|---|---|\n| Admin console (`DragonRiderDispatcherServlet`, Thymeleaf) | `views/view-features.html:38` (`#featureTable`, `class=\"table table-striped table-bordered\"`), `view-properties.html:37` (`#propertyTable`), `view-audit.html:80` (`#auditTable`) | `view-header.html:21-25` links `static/css/bootstrap.min.css`, `style.css` and `dashboard.css`. `StaticResourceController.serveCss` reads them from the classpath (`/static/css/<file>`) through `FileUtils.getResourceAsStream`, which tries the class, then its classloader, then the thread's context classloader (`FileUtils.java:91-103`). |\n| Embedded console (`HeraldServlet`) | `dragon-rider-template.html:69/99/668` (`class=\"table table-striped table-bordered\"`) | `<link href=\"...?rsc=css\">` → `ConsoleRenderer.getCSS()` → classpath resource `dragonrider-embedded.css` (`ConsoleRenderer.java:586-591, 612-615`) |\n\nTo read these files in IntelliJ, open **External Libraries → `org.dragon-rider:dragon-rider-web:1.8.3` → `static/css/`** (or `views/`). You can't edit them there because they're inside the jar.\n\nBoth consoles look these files up by name on the classpath. Your application's own resources (`WEB-INF/classes`, or `BOOT-INF/classes` in Spring Boot) come before the library jars, so a file at the same path in your project takes precedence. That's how you get your rules in.\n\n## Solution A (no Java): replace the stylesheet with your own copy\n\n1. In IntelliJ, open `dragon-rider-web-1.8.3.jar!/static/css/dashboard.css` and copy its whole contents.\n2. Create `src/main/resources/static/css/dashboard.css` in your project, paste the contents, and add your rules at the end:\n\n```css\n/* --- custom overrides for the DragonRider console tables --- */\n.widget-content {                 /* container around the tables */\n    overflow-x: auto;             /* scroll instead of cutting off */\n}\n#featureTable, #propertyTable, #auditTable {\n    width: 100% !important;\n    table-layout: auto;\n}\n#featureTable td, #propertyTable td, #auditTable td {\n    white-space: normal;\n    word-break: break-word;       /* long feature ids / descriptions wrap */\n}\n#featureTable th:first-child {\n    width: auto !important;       /* overrides inline style=\"width:200px\" */\n}\n```\n\n- **Copy the whole file.** Your copy replaces the jar's file completely; it doesn't merge with it. Use `dashboard.css`, because it's small (341 lines) and is loaded last (`view-header.html:25`), so your rules win.\n- **Use `!important` against inline widths.** Some widths are set directly in the HTML (for example `view-features.html:42` `style=\"width:200px\"`), and only `!important` overrides those.\n- **For the embedded console (`HeraldServlet`):** do the same with `src/main/resources/dragonrider-embedded.css`. Start from the jar's `dragon-rider-embedded.css`. Note that the code loads the name **without** the hyphen (`ConsoleConstants.java:54`), while the file in the jar has one. So this step also fixes the jar's own CSS, which otherwise isn't found.\n- **Restart after changes.** CSS is cached in memory for the life of the application (`StaticResourceController.java:48-49, 111-113`; `ConsoleRenderer.cssContent`). Also clear your browser cache.\n\n## Solution B (keep the jar's CSS, only add rules): subclass the servlet\n\n`StaticResourceController` writes the CSS with `res.getWriter().println(...)` and doesn't close the writer. So a subclass can let it write the file and then write extra rules after it:\n\n```java\npackage com.example.console;\n\nimport java.io.IOException;\nimport javax.servlet.ServletException;\nimport javax.servlet.http.HttpServletRequest;\nimport javax.servlet.http.HttpServletResponse;\nimport org.dragonrider.web.DragonRiderDispatcherServlet;\n\npublic class CustomCssDispatcherServlet extends DragonRiderDispatcherServlet {\n\n    private static final long serialVersionUID = 1L;\n\n    private static final String EXTRA_CSS =\n          \".widget-content{overflow-x:auto;}\\n\"\n        + \"#featureTable,#propertyTable,#auditTable{width:100%!important;table-layout:auto;}\\n\"\n        + \"#featureTable td,#propertyTable td,#auditTable td{white-space:normal;word-break:break-word;}\\n\"\n        + \"#featureTable th:first-child{width:auto!important;}\\n\";\n\n    @Override\n    public void doGet(HttpServletRequest req, HttpServletResponse res)\n            throws ServletException, IOException {\n        super.doGet(req, res);                              // serves the original file\n        String path = req.getPathInfo();\n        if (path != null && path.endsWith(\"/static/css/dashboard.css\")) {\n            res.getWriter().println(EXTRA_CSS);             // appended rules win (same specificity, later)\n        }\n    }\n}\n```\n\nThen use this class in place of `DragonRiderDispatcherServlet` in your `web.xml`, or in your `ServletRegistrationBean` if you use Spring Boot. Keep your existing `runeprovider` init-param.\n\nChoose **A** if you want the quickest fix. Choose **B** if you don't want a copied stylesheet that you have to update every time you upgrade DragonRider.",
+  "ttft_ms": 1743,
+  "type": "result",
+  "duration_ms": 62634,
+  "uuid": "18acb236-1a70-40a3-b172-2046840de616",
+  "ttft_stream_ms": 1363,
+  "time_to_request_ms": 151,
+  "first_content_frame_ms": 1363,
+  "queued_turn_count": 0,
+  "result_index": 0,
+  "credential_expires_at": "2027-01-10T20:41:44.226Z"
+}

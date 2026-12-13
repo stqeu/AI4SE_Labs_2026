@@ -1,0 +1,102 @@
+{
+  "duration_api_ms": 33387,
+  "stop_reason": "end_turn",
+  "session_id": "aa847571-9d08-4f3b-8c2f-73a848027be6",
+  "total_cost_usd": 0.3821564,
+  "usage": {
+    "input_tokens": 11,
+    "cache_creation_input_tokens": 33599,
+    "cache_read_input_tokens": 224602,
+    "output_tokens": 3420,
+    "output_tokens_details": {
+      "thinking_tokens": 463
+    },
+    "server_tool_use": {
+      "web_search_requests": 0,
+      "web_fetch_requests": 0
+    },
+    "service_tier": "standard",
+    "cache_creation": {
+      "ephemeral_1h_input_tokens": 33599,
+      "ephemeral_5m_input_tokens": 0
+    },
+    "inference_geo": "global",
+    "iterations": [
+      {
+        "input_tokens": 2,
+        "output_tokens": 2093,
+        "cache_read_input_tokens": 49697,
+        "cache_creation_input_tokens": 560,
+        "cache_creation": {
+          "ephemeral_5m_input_tokens": 0,
+          "ephemeral_1h_input_tokens": 560
+        },
+        "type": "message"
+      }
+    ],
+    "speed": "standard",
+    "fallback_credit": null
+  },
+  "modelUsage": {
+    "claude-opus-5-5": {
+      "inputTokens": 11,
+      "outputTokens": 3420,
+      "cacheReadInputTokens": 224602,
+      "cacheCreationInputTokens": 33599,
+      "webSearchRequests": 0,
+      "costUSD": 0.3821564,
+      "contextWindow": 1000000,
+      "maxOutputTokens": 128000,
+      "thinkingTokens": 463,
+      "cacheCreationEphemeral5mInputTokens": 0,
+      "cacheCreationEphemeral1hInputTokens": 33599,
+      "canonicalModel": "claude-opus-5-5",
+      "provider": "firstParty",
+      "costBasis": "list"
+    }
+  },
+  "permission_denials": [],
+  "terminal_reason": "completed",
+  "fast_mode_state": "off",
+  "fast_mode_disabled_reason": "sdk_opt_in_required",
+  "subagent_stats": {
+    "spawned": 0,
+    "requested": {
+      "background": 0,
+      "foreground": 0,
+      "unset": 0
+    },
+    "started_in_background": 0,
+    "max_depth": 0,
+    "spawned_by_subagents": 0,
+    "completed": 0,
+    "failed": 0,
+    "killed": {
+      "parent": 0,
+      "user": 0,
+      "system": 0
+    },
+    "refused": {
+      "depth_limit": 0,
+      "concurrency_limit": 0,
+      "budget": 0
+    },
+    "by_type": {}
+  },
+  "safety_stops": 0,
+  "is_error": false,
+  "num_turns": 7,
+  "subtype": "success",
+  "api_error_status": null,
+  "result": "I checked the console servlet code, and the cause isn't your bean definition. Spring never sees your `DragonRoost` object, so it can't fill the `@Autowired` field.\n\n## Cause\n\n`HeraldServlet` makes the `RuneProvider` itself, using reflection (`dragon-rider-web/src/main/java/org/dragonrider/web/embedded/HeraldServlet.java:115-134`):\n\n```java\nif (dragonrider == null) {\n    String className = servletConfig.getInitParameter(PROVIDER_PARAM_NAME); // \"runeprovider\"\n    Class<?> c = Class.forName(className);\n    Object o = c.newInstance();              // <-- plain \"new DragonRoost()\"\n    runeprovider = (RuneProvider) o;\n    ...\n    dragonrider = runeprovider.getDragonRider();\n```\n\n- `c.newInstance()` creates a second `DragonRoost` with `new`, outside the Spring container. It is not the `@Component` that Spring manages.\n- Spring only processes `@Autowired` on beans it creates itself. In this second instance the `dragonrider` field is never set, so `getDragonRider()` returns `null`.\n- The servlet container creates the servlet itself, not Spring, so no injection happens there either.\n\nThat's why changing the `<bean id=\"dragon-rider\" …/>` definition or adding other servlets makes no difference. Your `DragonRider` bean is probably fine: the no-arg constructor already sets up in-memory stores (`DragonRider.java:92-95`). The servlet just never asks Spring for it.\n\nThe other console servlet, `DragonRiderServlet` / `DragonRiderDispatcherServlet`, has the same limitation. It calls a static `getInstance()` method on the provider class through reflection (`DragonRiderServlet.java:146-148`), so `@Autowired` doesn't work there either.\n\n## Solution\n\nEither fix works. Both need the Spring root context to be started by `ContextLoaderListener` in `web.xml`, so that it exists before the servlet's `init()` runs with `load-on-startup=1`.\n\n### Option A (recommended): subclass the servlet and get `DragonRider` from Spring\n\n`HeraldServlet.init()` skips the provider lookup when `dragonrider` is already set (`if (dragonrider == null) … else \"dragonrider was injected\"`), and it has a public `setDragonRider(...)`. So you can set it before calling `super.init`:\n\n```java\npackage com.example;\n\nimport javax.servlet.ServletConfig;\nimport javax.servlet.ServletException;\n\nimport org.dragonrider.DragonRider;\nimport org.dragonrider.web.embedded.HeraldServlet;\nimport org.springframework.web.context.WebApplicationContext;\nimport org.springframework.web.context.support.WebApplicationContextUtils;\n\npublic class SpringHeraldServlet extends HeraldServlet {\n\n    private static final long serialVersionUID = 1L;\n\n    @Override\n    public void init(ServletConfig config) throws ServletException {\n        WebApplicationContext ctx =\n            WebApplicationContextUtils.getRequiredWebApplicationContext(config.getServletContext());\n        setDragonRider(ctx.getBean(DragonRider.class));   // or ctx.getBean(\"dragon-rider\", DragonRider.class)\n        super.init(config);                               // skips the runeprovider reflection now\n    }\n}\n```\n\n`web.xml`:\n\n```xml\n<context-param>\n    <param-name>contextConfigLocation</param-name>\n    <param-value>/WEB-INF/applicationContext.xml</param-value>\n</context-param>\n<listener>\n    <listener-class>org.springframework.web.context.ContextLoaderListener</listener-class>\n</listener>\n\n<servlet>\n    <servlet-name>dragon-rider-console</servlet-name>\n    <servlet-class>com.example.SpringHeraldServlet</servlet-class>\n    <load-on-startup>1</load-on-startup>\n</servlet>\n<servlet-mapping>\n    <servlet-name>dragon-rider-console</servlet-name>\n    <url-pattern>/dragon-rider-console</url-pattern>\n</servlet-mapping>\n```\n\nWith this option you don't need the `runeprovider` init-param or the `DragonRoost` class.\n\n### Option B: keep `DragonRoost` and use a static bridge\n\nIf you want to keep the `runeprovider` setup, let Spring hand its bean to a static field. The copy that `newInstance()` creates can then read it:\n\n```java\n@Component\npublic class DragonRoost implements RuneProvider, ApplicationContextAware {\n\n    private static ApplicationContext ctx;\n\n    public DragonRoost() { }                       // public no-arg constructor is required by HeraldServlet\n\n    @Override\n    public void setApplicationContext(ApplicationContext applicationContext) {\n        ctx = applicationContext;                  // set on the Spring-managed instance\n    }\n\n    public static DragonRoost getInstance() {      // also makes it usable by DragonRiderDispatcherServlet\n        return new DragonRoost();\n    }\n\n    @Override\n    public DragonRider getDragonRider() {\n        if (ctx == null) {\n            throw new IllegalStateException(\"Spring context not started yet - register ContextLoaderListener\");\n        }\n        return ctx.getBean(DragonRider.class);\n    }\n}\n```\n\nKeep your original servlet config: `HeraldServlet` with `runeprovider` set to the full class name of `DragonRoost`. `DragonRoost` must be found by component scanning, or declared as a `<bean>`, so that `setApplicationContext` gets called.\n\n### Checklist\n- `ContextLoaderListener` must be registered. If your beans are only defined in a `DispatcherServlet`'s own context, that context may not exist yet when the console servlet starts, and the console can't see it.\n- Keep `load-on-startup` set. Otherwise `getDragonRider()` throws \"Console Servlet has not been initialized\".\n- Define only one `DragonRider` bean, or look it up by id (`\"dragon-rider\"`), so `getBean(DragonRider.class)` doesn't fail because it finds more than one.",
+  "ttft_ms": 1634,
+  "type": "result",
+  "duration_ms": 33783,
+  "uuid": "8fcc5abc-1ddc-4b99-9b06-17384f9cb9f7",
+  "ttft_stream_ms": 1235,
+  "time_to_request_ms": 197,
+  "first_content_frame_ms": 1235,
+  "queued_turn_count": 0,
+  "result_index": 0,
+  "credential_expires_at": "2027-01-10T20:41:44.226Z"
+}
