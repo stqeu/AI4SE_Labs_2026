@@ -1,0 +1,102 @@
+{
+  "duration_api_ms": 124073,
+  "stop_reason": "end_turn",
+  "session_id": "94337ff5-4706-4acf-a04b-2db14ce982ca",
+  "total_cost_usd": 1.0618336000000002,
+  "usage": {
+    "input_tokens": 8,
+    "cache_creation_input_tokens": 12816,
+    "cache_read_input_tokens": 328949,
+    "output_tokens": 3210,
+    "output_tokens_details": {
+      "thinking_tokens": 405
+    },
+    "server_tool_use": {
+      "web_search_requests": 0,
+      "web_fetch_requests": 0
+    },
+    "service_tier": "standard",
+    "cache_creation": {
+      "ephemeral_1h_input_tokens": 12816,
+      "ephemeral_5m_input_tokens": 0
+    },
+    "inference_geo": "global",
+    "iterations": [
+      {
+        "input_tokens": 2,
+        "output_tokens": 1840,
+        "cache_read_input_tokens": 88015,
+        "cache_creation_input_tokens": 756,
+        "cache_creation": {
+          "ephemeral_5m_input_tokens": 0,
+          "ephemeral_1h_input_tokens": 756
+        },
+        "type": "message"
+      }
+    ],
+    "speed": "standard",
+    "fallback_credit": null
+  },
+  "modelUsage": {
+    "claude-opus-5-5": {
+      "inputTokens": 36,
+      "outputTokens": 13895,
+      "thinkingTokens": 1752,
+      "cacheReadInputTokens": 1034428,
+      "cacheCreationInputTokens": 72113,
+      "cacheCreationEphemeral5mInputTokens": 0,
+      "cacheCreationEphemeral1hInputTokens": 72113,
+      "webSearchRequests": 0,
+      "costUSD": 1.0618336000000002,
+      "contextWindow": 1000000,
+      "maxOutputTokens": 128000,
+      "canonicalModel": "claude-opus-5-5",
+      "provider": "firstParty",
+      "costBasis": "list"
+    }
+  },
+  "permission_denials": [],
+  "terminal_reason": "completed",
+  "fast_mode_state": "off",
+  "fast_mode_disabled_reason": "sdk_opt_in_required",
+  "subagent_stats": {
+    "spawned": 0,
+    "requested": {
+      "background": 0,
+      "foreground": 0,
+      "unset": 0
+    },
+    "started_in_background": 0,
+    "max_depth": 0,
+    "spawned_by_subagents": 0,
+    "completed": 0,
+    "failed": 0,
+    "killed": {
+      "parent": 0,
+      "user": 0,
+      "system": 0
+    },
+    "refused": {
+      "depth_limit": 0,
+      "concurrency_limit": 0,
+      "budget": 0
+    },
+    "by_type": {}
+  },
+  "safety_stops": 0,
+  "is_error": false,
+  "num_turns": 6,
+  "subtype": "success",
+  "api_error_status": null,
+  "result": "## Cause\n\n**`autoCreate(true)` doesn't create any tables.** It only sets a flag (`DragonRider.java:527-541`, *\"Enable autocreation of features when not found\"*). With the flag on, `check(\"x\")` creates a missing **feature** with `TreasuryLedger.create(...)`, which is an `INSERT INTO DRAGONRIDER_FEATURES ...`. Your database has no DragonRider tables yet, so that insert (and every other query) fails with `BadSqlGrammarException` (\"Table '...DRAGONRIDER_FEATURES' doesn't exist\"). The data source and the MySQL driver are working; the SQL is reaching the database.\n\nThe DDL is in a separate method that nothing calls automatically: `DragonRider.createSchema()` (`DragonRider.java:774-783`). It calls `createSchema()` on each store:\n- `TreasuryLedger.createSchema()` (`TreasuryLedger.java:403-415`) creates `DRAGONRIDER_FEATURES`, `DRAGONRIDER_CUSTOM_PROPERTIES`, `DRAGONRIDER_ROLES` if they're missing.\n- `CustodyLedger.createSchema()` (`:214-218`) creates `DRAGONRIDER_PROPERTIES`.\n- `AuditLedger.createSchema()` (`:89-93`) creates `DRAGONRIDER_AUDIT`.\n\nThe table names come from `JdbcQueryBuilder` (prefix `DRAGONRIDER_`, `JdbcQueryBuilder.java:55,103-155`). The DDL is plain `VARCHAR` / `TIMESTAMP` with primary keys (`:163-254`), which MySQL accepts.\n\n## Solution\n\nCall `createSchema()` when you build the bean:\n\n```kotlin\n@Bean\nfun dragonRider(): DragonRider {\n    val source = MysqlDataSource().apply {\n        setURL(driverUrl)          // e.g. jdbc:mysql://host:3306/mydb?nullCatalogMeansCurrent=true\n        user = user\n        password = password\n    }\n    return DragonRider().apply {\n        relicVault      = TreasuryLedger(source)\n        propertiesStore = CustodyLedger(source)\n        eventRepository = AuditLedger(source)\n        audit(true)\n        autoCreate(true)\n        createSchema()             // <-- creates DRAGONRIDER_* tables if missing\n    }\n}\n```\n\n`createSchema()` checks whether each table exists before it creates it, so it's safe to run on every startup.\n\n### MySQL Connector/J 8 caveat\nThe existence check is `JdbcUtils.isTableExist(...)` (`JdbcUtils.java:66-77`). It calls `DatabaseMetaData.getTables(null, schemaPattern, tableName, ...)` with **catalog `null`**. With Connector/J 8, `nullCatalogMeansCurrent` defaults to `false`, so a `null` catalog searches **every database on the server**. If another schema on the same MySQL server already has a `DRAGONRIDER_FEATURES` table, the check returns true. In that case the tables are never created in *your* database, and you get the same `BadSqlGrammarException`. To limit the check to the current database, add this to the JDBC URL:\n\n```\njdbc:mysql://localhost:3306/mydb?nullCatalogMeansCurrent=true\n```\n\n### Alternatives\n- Run the DDL yourself, for example with Flyway or Liquibase, or with `spring.sql.init.schema-locations`. Get the statements from `JdbcQueryBuilder().sqlCreateTableFeatures()`, `sqlCreateTableCustomProperties()`, `sqlCreateTableRoles()`, `sqlCreateTableProperties()`, `sqlCreateTableAudit()`.\n- Smaller points: your code reads `spring.datasource.driver-class-name` but never uses it, and `MysqlDataSource` doesn't need it. Consider passing Spring Boot's own `DataSource` bean (`TreasuryLedger(dataSource)`) instead of creating a second, unpooled `MysqlDataSource`.\n\n## Grep commands used\n1. `Grep \"autoCreate|public void createSchema|isAutocreate\"` in `dragon-rider-core/src/main/java/org/dragonrider/DragonRider.java` (`-A 8`)\n2. `Grep \"createSchema|getTables|isTableExist|tableExist|sqlCreateTable|execute\\(\"` in `dragon-rider-store-willow-ledger/src/main/java` (`-A 4`)\n3. `Grep \"public String sqlCreateTable|CREATE TABLE|TIMESTAMP|CLOB|TEXT|VARCHAR|PRIMARY KEY|DEFAULT\"` in `dragon-rider-core/.../store/JdbcQueryBuilder.java`\n4. `Grep \"public static boolean isTableExist|getTables\\(|getMetaData\"` in `dragon-rider-core/src/main/java` (`-A 3`)\n5. `Grep \"TABLE_\\w+\\s*=|tablePrefix\\s*=|public String getTableName\\w*\\(\"` in `JdbcQueryBuilder.java` (`-A 2`)",
+  "ttft_ms": 2431,
+  "type": "result",
+  "duration_ms": 28291,
+  "uuid": "517acef8-5193-4d76-af6f-405f41dcf3b6",
+  "ttft_stream_ms": 1450,
+  "time_to_request_ms": 146,
+  "first_content_frame_ms": 1450,
+  "queued_turn_count": 0,
+  "result_index": 0,
+  "credential_expires_at": "2027-01-10T20:41:44.226Z"
+}

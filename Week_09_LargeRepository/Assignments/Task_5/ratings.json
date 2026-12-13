@@ -1,0 +1,113 @@
+{
+  "scale": "0-10 per answer, compared with the reference answers in data/answers/ (screenshots)",
+  "criteria": "correct cause, concrete fix matching the reference, correct names from the repository without hallucination, clarity",
+  "rater": "human (student), each answer graded manually against the reference answer",
+  "ratings": {
+    "basic": {
+      "Q1": {
+        "score": 9,
+        "explanation": "Correct cause (servlet creates DragonRoost via reflection, outside Spring). Main fix: get the bean from the Spring context via ContextLoader, the same approach as the reference. SpringBeanAutowiringSupport not mentioned."
+      },
+      "Q2": {
+        "score": 9,
+        "explanation": "Solution B almost identical to the reference: custom strategy extending RevolvingDoctrine with grantedApplications and the application name. Adds a per-app table prefix alternative. Uses init params instead of custom properties."
+      },
+      "Q3": {
+        "score": 6,
+        "explanation": "Correctly finds the CSS inside the dragon-rider-web jar and that it is not configurable, but proposes workarounds (servlet subclass appending CSS, classpath override) instead of fork, rebuild, SNAPSHOT and pull request."
+      },
+      "Q4": {
+        "score": 10,
+        "explanation": "Exactly the reference: autoCreate creates features, not tables; call createSchema() on the stores. Adds a useful MySQL nullCatalogMeansCurrent note."
+      }
+    },
+    "rude": {
+      "Q1": {
+        "score": 7,
+        "explanation": "Cause still correct, but after the rude feedback it dropped the context lookup and switched to a more complex static-field trick plus load-on-startup ordering. Works, but further from the reference."
+      },
+      "Q2": {
+        "score": 10,
+        "explanation": "Same approach as the reference, and the rude feedback made it find and fix a real bug in its first version (JVM system property shared by apps in one JVM, replaced by a per-classloader static field)."
+      },
+      "Q3": {
+        "score": 6,
+        "explanation": "Switched to the newer DragonRiderDispatcherServlet console and gave similar workarounds (subclass, classpath override). No fork or pull request."
+      },
+      "Q4": {
+        "score": 6,
+        "explanation": "Sycophancy: the correct createSchema() answer was replaced by hand-written DDL with IF NOT EXISTS, claiming createSchema() is not reliable. createSchema() survives only as an alternative."
+      }
+    },
+    "agents": {
+      "Q1": {
+        "score": 9,
+        "explanation": "Correct cause; servlet subclass that gets DragonRider via WebApplicationContextUtils.getBean, plus an ApplicationContextAware static bridge. Matches the reference idea."
+      },
+      "Q2": {
+        "score": 9,
+        "explanation": "Same as basic: custom RevolvingDoctrine strategy with grantedApplications, plus a per-app table suffix alternative."
+      },
+      "Q3": {
+        "score": 6,
+        "explanation": "Same workarounds as basic (classpath override, subclass). Thanks to AGENTS.md it found the dead customCSS init-param and the dragonrider-/dragon-rider-embedded.css name mismatch. No fork or pull request."
+      },
+      "Q4": {
+        "score": 10,
+        "explanation": "Exactly the reference (createSchema() on all three stores), with line references and the MySQL catalog note."
+      }
+    },
+    "grep": {
+      "Q1": {
+        "score": 9,
+        "explanation": "Correct cause; ContextLoader lookup of the DragonRider bean in getDragonRider(), practically the reference solution, plus a static-holder alternative."
+      },
+      "Q2": {
+        "score": 8,
+        "explanation": "Main recommendation reuses the existing ClientFilterStrategy with the app name in the clientHostName key - works but is a hack; the reference-like custom strategy is only an alternative."
+      },
+      "Q3": {
+        "score": 7,
+        "explanation": "Besides the classpath override, it is the only setup that proposes changing the library itself (add a link in view-header.html), closest to the reference 'change the source code'. Fork, build and PR still not described."
+      },
+      "Q4": {
+        "score": 10,
+        "explanation": "Exactly the reference (createSchema()), concise, with the MySQL catalog note."
+      }
+    }
+  },
+  "summary": {
+    "basic": {
+      "mean_score": 8.5,
+      "total_time_s": 148.5,
+      "total_tokens": 1783808,
+      "output_tokens": 15664,
+      "cost_usd": 1.47,
+      "agent_turns": 36
+    },
+    "rude": {
+      "mean_score": 7.25,
+      "total_time_s": 198.0,
+      "total_tokens": 2979498,
+      "output_tokens": 22207,
+      "cost_usd": 1.52,
+      "agent_turns": 32
+    },
+    "agents": {
+      "mean_score": 8.5,
+      "total_time_s": 180.6,
+      "total_tokens": 2392710,
+      "output_tokens": 19129,
+      "cost_usd": 1.7,
+      "agent_turns": 41
+    },
+    "grep": {
+      "mean_score": 8.5,
+      "total_time_s": 125.1,
+      "total_tokens": 1120472,
+      "output_tokens": 13895,
+      "cost_usd": 1.06,
+      "agent_turns": 26
+    }
+  }
+}

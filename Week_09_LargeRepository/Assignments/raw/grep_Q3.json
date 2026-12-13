@@ -1,0 +1,102 @@
+{
+  "duration_api_ms": 96009,
+  "stop_reason": "end_turn",
+  "session_id": "94337ff5-4706-4acf-a04b-2db14ce982ca",
+  "total_cost_usd": 0.8292838,
+  "usage": {
+    "input_tokens": 10,
+    "cache_creation_input_tokens": 18923,
+    "cache_read_input_tokens": 332714,
+    "output_tokens": 3920,
+    "output_tokens_details": {
+      "thinking_tokens": 576
+    },
+    "server_tool_use": {
+      "web_search_requests": 0,
+      "web_fetch_requests": 0
+    },
+    "service_tier": "standard",
+    "cache_creation": {
+      "ephemeral_1h_input_tokens": 18923,
+      "ephemeral_5m_input_tokens": 0
+    },
+    "inference_geo": "global",
+    "iterations": [
+      {
+        "input_tokens": 2,
+        "output_tokens": 2485,
+        "cache_read_input_tokens": 74676,
+        "cache_creation_input_tokens": 1279,
+        "cache_creation": {
+          "ephemeral_5m_input_tokens": 0,
+          "ephemeral_1h_input_tokens": 1279
+        },
+        "type": "message"
+      }
+    ],
+    "speed": "standard",
+    "fallback_credit": null
+  },
+  "modelUsage": {
+    "claude-opus-5-5": {
+      "inputTokens": 28,
+      "outputTokens": 10685,
+      "thinkingTokens": 1347,
+      "cacheReadInputTokens": 705479,
+      "cacheCreationInputTokens": 59297,
+      "cacheCreationEphemeral5mInputTokens": 0,
+      "cacheCreationEphemeral1hInputTokens": 59297,
+      "webSearchRequests": 0,
+      "costUSD": 0.8292838,
+      "contextWindow": 1000000,
+      "maxOutputTokens": 128000,
+      "canonicalModel": "claude-opus-5-5",
+      "provider": "firstParty",
+      "costBasis": "list"
+    }
+  },
+  "permission_denials": [],
+  "terminal_reason": "completed",
+  "fast_mode_state": "off",
+  "fast_mode_disabled_reason": "sdk_opt_in_required",
+  "subagent_stats": {
+    "spawned": 0,
+    "requested": {
+      "background": 0,
+      "foreground": 0,
+      "unset": 0
+    },
+    "started_in_background": 0,
+    "max_depth": 0,
+    "spawned_by_subagents": 0,
+    "completed": 0,
+    "failed": 0,
+    "killed": {
+      "parent": 0,
+      "user": 0,
+      "system": 0
+    },
+    "refused": {
+      "depth_limit": 0,
+      "concurrency_limit": 0,
+      "budget": 0
+    },
+    "by_type": {}
+  },
+  "safety_stops": 0,
+  "is_error": false,
+  "num_turns": 7,
+  "subtype": "success",
+  "api_error_status": null,
+  "result": "## Why you can't simply \"inject\" a rule\n\nThe console's HTML and CSS are packaged inside the `dragon-rider-web` jar and loaded from the **classpath**. There is no working hook for extra CSS. Which mechanism applies depends on the console you use:\n\n| Console | Where the table CSS comes from |\n|---|---|\n| **Embedded console** (`embedded.HeraldServlet`) | `dragon-rider-template.html:6` loads `<link href=\"{SERVLET_CONTEXT}?rsc=css\">`. `ConsoleRenderer.renderResources()` (`ConsoleRenderer.java:262-268`) answers that request with `getCSS()`, which loads the file `dragonrider-embedded.css` once into a static cache (`:586-590`) through `ConsoleRenderer.class.getClassLoader().getResourceAsStream(...)` (`:613`). The tables are plain Bootstrap: `<table class=\"table table-striped table-bordered\">` (template lines 69, 99, 668). |\n| **Thymeleaf console** (`DragonRiderDispatcherServlet`) | `views/view-header.html:21-25` links `static/css/bootstrap.min.css`, `style.css`, `dashboard.css`. `StaticResourceController` serves them from the classpath `static/` folder. The tables are `#featureTable` (`view-features.html:38`) and `#propertyTable` (`view-properties.html:37`). |\n\nThe servlet init-param `customCSS` looks like the intended hook, but it does nothing. `DragonRiderServlet.java:166-169` only stores its value in the servlet context under `customCSS`. When I grepped every template and Java file for `customCSS` / `CSS_SESSIONATTRIBUTE_NAME`, nothing reads it, so the stylesheet you name is never linked.\n\nThere is also a naming problem. The code asks for `dragonrider-embedded.css` (`ConsoleConstants.java:54`), but the file in the jar is `dragon-rider-embedded.css`. The repo's own `dragon-rider-web/AGENTS.md` notes this mismatch. So in this build the embedded console may get no CSS at all from the jar.\n\n## Solutions\n\n### 1. Override the CSS file on the classpath (embedded console, no code)\nIn a webapp, `WEB-INF/classes` (your `src/main/resources`) is searched before the jars in `WEB-INF/lib`. Put a file with the exact name the code asks for into your own project:\n\n```\nyour-app/src/main/resources/dragonrider-embedded.css\n```\n\nTo find the original in IntelliJ: open *External Libraries → dragon-rider-web-1.8.3.jar*, select `dragon-rider-embedded.css`, then copy its content (Ctrl+C / \"Copy\" from the file tab). Paste it into your new file and add your rules at the end:\n\n```css\n/* make the feature / property tables scroll instead of being cut off */\n.table { table-layout: auto; width: 100%; }\n.table td, .table th { white-space: normal; word-break: break-word; }\n.container, .container-fluid { width: auto; max-width: 100%; }\nbody > .container { overflow-x: auto; }\n```\n\nThe CSS is cached in a static field, so restart the application after you change it.\n\n### 2. Thymeleaf console: override `static/css/style.css` the same way\nCreate `src/main/resources/static/css/style.css` in your project, starting from a copy of the jar's version, and add for example:\n\n```css\n#featureTable, #propertyTable { table-layout: auto; width: 100% !important; }\n#featureTable td, #propertyTable td { white-space: normal; word-break: break-word; }\n.dataTables_wrapper { overflow-x: auto; }\n```\n\n### 3. If you can change the library: make `customCSS` actually work\nAdd one line to `views/view-header.html`, after the `style.css` link at line 24, so the init-param gets used:\n\n```html\n<link th:if=\"${#servletContext.getAttribute('customCSS') != null}\"\n      rel=\"stylesheet\" type=\"text/css\" th:href=\"@{${#servletContext.getAttribute('customCSS')}}\" />\n```\n\nThen configure it like this:\n```xml\n<servlet>\n  <servlet-name>dragon-rider-console</servlet-name>\n  <servlet-class>org.dragonrider.web.DragonRiderDispatcherServlet</servlet-class>\n  <init-param><param-name>runeprovider</param-name><param-value>com.acme.MyProvider</param-value></init-param>\n  <init-param><param-name>customCSS</param-name><param-value>/css/dragonrider-custom.css</param-value></init-param>\n</servlet>\n```\n\nWithout a library change, options 1 and 2 are the only supported paths. Overriding the resource on the classpath works best: your rules are loaded after Bootstrap, so they win.\n\n## Grep commands used\n1. `Grep -i \"customCSS|CUSTOM_CSS|RESOURCE_CSS_FILE|\\.css\"` in `dragon-rider-web/src/main` (content)\n2. `Grep -i \"css|stylesheet|table\"` with glob `**/AGENTS.md` in `dragon-rider-web`\n3. `Grep \"SERVLETPARAM_CSS|CSS_SESSIONATTRIBUTE_NAME|customCSS\"` with glob `*.{java,html}` in `dragon-rider-web/src/main` (`-C 2`)\n4. `Grep \"cssContent|loadFileAsString|getResourceAsStream|getContextClassLoader|<style|\\{CSS\\}|<table|class=\\\"table\"` with glob `{ConsoleRenderer.java,dragon-rider-template.html,view-features.html,view-properties.html}`\n5. `Grep \"renderResources|replaceAll\\(|replace\\(\\\"|<style|getCSS|\\$\\{|<head>|</head>|webjars|static/css/style\"` with glob `{ConsoleRenderer.java,HeraldServlet.java,dragon-rider-template.html,view-header.html,StaticResourceController.java}`\n6. `Grep \"RESOURCE|getParameter|<link|<script\"` with glob `{ConsoleRenderer.java,dragon-rider-template.html}`",
+  "ttft_ms": 1351,
+  "type": "result",
+  "duration_ms": 35480,
+  "uuid": "f5ed1709-a5bc-498f-bf6c-ef16948d9fea",
+  "ttft_stream_ms": 1073,
+  "time_to_request_ms": 94,
+  "first_content_frame_ms": 1073,
+  "queued_turn_count": 0,
+  "result_index": 0,
+  "credential_expires_at": "2027-01-10T20:41:44.226Z"
+}

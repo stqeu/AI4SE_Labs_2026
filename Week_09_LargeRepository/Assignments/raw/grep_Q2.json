@@ -1,0 +1,102 @@
+{
+  "duration_api_ms": 60745,
+  "stop_reason": "end_turn",
+  "session_id": "94337ff5-4706-4acf-a04b-2db14ce982ca",
+  "total_cost_usd": 0.532917,
+  "usage": {
+    "input_tokens": 12,
+    "cache_creation_input_tokens": 20434,
+    "cache_read_input_tokens": 291076,
+    "output_tokens": 3900,
+    "output_tokens_details": {
+      "thinking_tokens": 402
+    },
+    "server_tool_use": {
+      "web_search_requests": 0,
+      "web_fetch_requests": 0
+    },
+    "service_tier": "standard",
+    "cache_creation": {
+      "ephemeral_1h_input_tokens": 20434,
+      "ephemeral_5m_input_tokens": 0
+    },
+    "inference_geo": "global",
+    "iterations": [
+      {
+        "input_tokens": 2,
+        "output_tokens": 2489,
+        "cache_read_input_tokens": 56366,
+        "cache_creation_input_tokens": 666,
+        "cache_creation": {
+          "ephemeral_5m_input_tokens": 0,
+          "ephemeral_1h_input_tokens": 666
+        },
+        "type": "message"
+      }
+    ],
+    "speed": "standard",
+    "fallback_credit": null
+  },
+  "modelUsage": {
+    "claude-opus-5-5": {
+      "inputTokens": 18,
+      "outputTokens": 6765,
+      "thinkingTokens": 771,
+      "cacheReadInputTokens": 372765,
+      "cacheCreationInputTokens": 40374,
+      "cacheCreationEphemeral5mInputTokens": 0,
+      "cacheCreationEphemeral1hInputTokens": 40374,
+      "webSearchRequests": 0,
+      "costUSD": 0.532917,
+      "contextWindow": 1000000,
+      "maxOutputTokens": 128000,
+      "canonicalModel": "claude-opus-5-5",
+      "provider": "firstParty",
+      "costBasis": "list"
+    }
+  },
+  "permission_denials": [],
+  "terminal_reason": "completed",
+  "fast_mode_state": "off",
+  "fast_mode_disabled_reason": "sdk_opt_in_required",
+  "subagent_stats": {
+    "spawned": 0,
+    "requested": {
+      "background": 0,
+      "foreground": 0,
+      "unset": 0
+    },
+    "started_in_background": 0,
+    "max_depth": 0,
+    "spawned_by_subagents": 0,
+    "completed": 0,
+    "failed": 0,
+    "killed": {
+      "parent": 0,
+      "user": 0,
+      "system": 0
+    },
+    "refused": {
+      "depth_limit": 0,
+      "concurrency_limit": 0,
+      "budget": 0
+    },
+    "by_type": {}
+  },
+  "safety_stops": 0,
+  "is_error": false,
+  "num_turns": 8,
+  "subtype": "success",
+  "api_error_status": null,
+  "result": "That's all the grepping I need. Here's the answer.\n\n## Why every application sees the same state\n\n`TreasuryLedger` keeps one shared set of tables per database. Nothing in its data model is per application:\n\n- Enabling or disabling a feature is a plain update on that feature's row, with no application column (`TreasuryLedger.java:91`, `getQueryBuilder().enableFeature(), uid`; `:100`, `disableFeature()`).\n- Table names come from `JdbcQueryBuilder`. By default every application in DEV uses the same `FEATURES`/`ROLES`/`CUSTOM_PROPERTIES` tables.\n\nSo if App1 and App2 point at the same DEV datasource, they read and write the same `TestFeature` row. One ON/OFF flag can't differ per application. DragonRider has two ways to handle this.\n\n## Option A (recommended): one shared store plus a per-application strategy\n\n`DragonRider.check()` first looks at the `enable` flag, then asks the feature's `ToggleDoctrine` (strategy). The strategy gets a `ToggleContext`, and that context can carry the application name.\n\nThe core already has a strategy that fits: `ClientFilterStrategy` (`dragon-rider-core/.../strategy/ClientFilterStrategy.java:42-92`). It reads a comma-separated list from the init param `grantedClients`. It returns true only if the context key `clientHostName` is in that list. If the key is missing, it throws `IllegalArgumentException`.\n\n**1. Configure the feature once, in the shared DB or the XML you import:**\n```xml\n<feature uid=\"TestFeature\" enable=\"true\">\n    <flipstrategy class=\"org.dragonrider.strategy.ClientFilterStrategy\">\n        <param name=\"grantedClients\" value=\"App1\" />   <!-- e.g. \"App1,App3\" -->\n    </flipstrategy>\n</feature>\n```\nKeep `enable=\"true\"`. From now on, the global flag works as a kill switch for all applications, and `grantedClients` decides which applications get the feature.\n\n**2. Have each application identify itself when it checks a feature:**\n```java\n@Value(\"${app.name}\")          // App1 / App2, set per deployment\nprivate String appName;\n\npublic boolean isOn(String featureId) {\n    ToggleContext ctx = new ToggleContext();\n    ctx.put(ClientFilterStrategy.HERALDHALLENT_HOSTNAME, appName);   // key \"clientHostName\"\n    return dragonRider.check(featureId, ctx);\n}\n```\n`check(String)` with no context uses a **ThreadLocal** context (`DragonRider.java:123,162-163`). If you want to keep calling `dragonRider.check(\"TestFeature\")` or use `@Flip`, set the context on each request thread with `dragonRider.setCurrentContext(ctx)`, for example from a servlet filter or interceptor. Then clear it afterwards (`DragonRider.java:892` removes the ThreadLocal value).\n\nIf you'd rather use a clearer parameter name, or want applications that aren't listed to default to OFF instead of throwing an exception, write a small custom strategy:\n\n```java\npublic class ApplicationStrategy extends RevolvingDoctrine {\n    public static final String APP_KEY = \"appName\";\n    private final Set<String> apps = new HashSet<>();\n\n    @Override\n    public void init(String featureName, Map<String, String> initParams) {\n        super.init(featureName, initParams);\n        String raw = initParams == null ? null : initParams.get(\"grantedApps\");\n        if (raw != null) {\n            for (String a : raw.split(\",\")) apps.add(a.trim());\n        }\n    }\n\n    @Override\n    public boolean evaluate(String featureName, RelicVault store, ToggleContext ctx) {\n        return ctx != null && apps.contains(ctx.getString(APP_KEY));\n    }\n}\n```\n\n## Option B: fully separate feature sets per application\n\nIf the applications should not share flags at all, give each one its own tables in the same DB. `TreasuryLedger` supports this through `setQueryBuilder(...)` (`TreasuryLedger.java:462`) together with `JdbcQueryBuilder(prefix, suffix[, schema])` (`JdbcQueryBuilder.java:77,89`):\n\n```xml\n<bean id=\"relicVault\" class=\"org.dragonrider.willowledger.store.TreasuryLedger\"\n      p:dataSource-ref=\"dataSource\">\n    <property name=\"queryBuilder\">\n        <bean class=\"org.dragonrider.store.JdbcQueryBuilder\">\n            <constructor-arg value=\"APP1_\"/>   <!-- prefix: APP1_FEATURES, APP1_ROLES ... -->\n            <constructor-arg value=\"\"/>        <!-- suffix -->\n        </bean>\n    </property>\n</bean>\n```\n\nSet the prefix from a per-deployment property such as `${app.name}_`. Create the tables with `dragonRider.createSchema()` or `relicVault.createSchema()`; the repo's tests use the same approach with the `T_DRAGONRIDER_*_01` tables. If you also use `CustodyLedger` and `AuditLedger`, give them a query builder too.\n\nThe downside is that every application has its own copy of each feature, so a change has to be made once per application. Option A keeps one definition and one admin console.\n\n## Grep commands used\n1. `Grep -i \"TreasuryLedger|tablePrefix|TABLE_PREFIX|prefix\"` in `dragon-rider-store-willow-ledger` (content)\n2. `Grep \"class \\w+ (extends|implements) \\w*(ToggleDoctrine|Doctrine)\\b|PARAM_\\w+ =|static final String \\w+ = \"` in `dragon-rider-core/src/main/java/org/dragonrider/strategy`\n3. `Grep \"public boolean evaluate|getString\\(|containsKey|grantedClients|setQueryBuilder|public JdbcQueryBuilder\\(\"` with glob `{ClientFilterStrategy,JdbcQueryBuilder,ToggleContext,AbstractRelicVault}.java` (`-A 6`)\n4. `Grep \"setQueryBuilder|getQueryBuilder\"` in `dragon-rider-store-willow-ledger/src/main/java`\n5. `Grep \"public boolean check\\(|public \\w+ (set|get)Context|createSchema\\(\\)\"` in `DragonRider.java`\n6. `Grep \"ToggleContextHolder|getCurrentContext|new ToggleContext\\(\\)\"` in `dragon-rider-core/src/main/java/org/dragonrider`\n7. `Grep \"currentExecutionContext|public \\w+ check\\(String featureID\\)\"` in `DragonRider.java` (`-A 3`)",
+  "ttft_ms": 1749,
+  "type": "result",
+  "duration_ms": 36334,
+  "uuid": "31a2b2df-6306-43da-967f-834657be9f9b",
+  "ttft_stream_ms": 1130,
+  "time_to_request_ms": 126,
+  "first_content_frame_ms": 1130,
+  "queued_turn_count": 0,
+  "result_index": 0,
+  "credential_expires_at": "2027-01-10T20:41:44.226Z"
+}
