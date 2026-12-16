@@ -89,3 +89,37 @@
 ## Bonus 1
 - Awarded: 1b
 - Commentary: the idea of retrieving relevant code via deterministic dependency identification plus RAG for enforcing repository-level consistency is much better than what we did for the lab(imagine implementing all of it); the remark about overfitting to tests and idea of holding some back is a fantastic addition; also your are correct about the way harnesses retrieve context these days (hence why Marcus stated that RAG is dead), but sometimes you build your own harness (remember when you created the LangGraph agentic network) where RAG can make more sense or just be easier to implement, the extra point is that sometimes grep may struggle to match texts formulated differently (even if the expression in grep contains several alternatives), whereas vector similarity is a statistics-based model of semantics
+
+# Week 08 Dissecting
+- Awarded: 5b out of 5b
+- Commentary: task 1 - output styles feature is a good option, you can use use Claude.md to specify some base instructions, alternatively system prompt can also be modified (claude --append-system-prompt) or fully replaced (claude --system-prompt) via CLI (or so I read it); task4 - I also found https://github.com/anthropics/claude-code/issues/27359 but perhaps overkill for this lab - a custom agent is a good option;
+
+## Task 1 - System prompt
+- Awarded: 0.5b
+
+## Task 2 - Slash command
+- Awarded: 0.5b
+
+## Task 3 - AGENTS.md
+- Awarded: 0.5b
+
+## Task 4 - Profile / mode
+- Awarded: 0.5b
+
+## Task 5 - Skill
+- Awarded: 0.5b
+
+## Task 6 - Subagents
+- Awarded: 0.5b
+
+## Task 7 - MCP tools
+- Awarded: 0.5b
+
+## Task 8 - Rules
+- Awarded: 0.5b
+
+## Task 9 - Stored configuration
+- Awarded: 1b
+
+## Task 10 - Bonus: typical LLM workflow
+- Awarded: 0b
